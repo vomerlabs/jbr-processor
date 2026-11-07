@@ -1,0 +1,43 @@
+---
+// Upload panel used on the landing page.
+---
+
+<section class="card" id="upload-card">
+  <h2>Upload the JBR workbook</h2>
+  <p class="lead">
+    Choose the supported nine-sheet <span class="mono">.xlsx</span> file. The
+    original upload is never modified.
+  </p>
+
+  <form id="upload-form" novalidate>
+    <label class="dropzone" id="dropzone" for="file-input">
+      <strong>Drop the workbook here</strong>
+      <span class="hint">
+        or click to choose a file. Accepts .xlsx up to 25 MB. Macros are not
+        supported.
+      </span>
+      <input
+        id="file-input"
+        name="file"
+        type="file"
+        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      />
+    </label>
+
+    <p id="file-meta" class="file-meta" role="status" aria-live="polite"></p>
+
+    <div class="actions">
+      <button id="upload-button" class="primary" type="submit" disabled>
+        Upload and inspect
+      </button>
+      <span class="hint">Inspection may take several seconds.</span>
+    </div>
+  </form>
+
+  <div id="upload-status" class="hidden" role="status" aria-live="polite"></div>
+
+  <div class="alert info" style="margin-top:18px">
+    Workbook contents are sensitive. Files are processed in isolated temporary
+    storage, are not sent to AI services, and expire automatically.
+  </div>
+</section>

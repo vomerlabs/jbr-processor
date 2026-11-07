@@ -1,0 +1,115 @@
+"""Ephemeral in-memory job metadata and per-job storage."""
+
+from __future__ import annotations
+
+import shutil
+import threading
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from app.core.config import Settings
+from app.core.errors import JobExpiredError, JobNotFoundError
+from app.core.security import new_job_id, validate_job_id
+from app.schemas.job import JobStatus
+from app.schemas.validation import ValidationReport
+from app.schemas.workbook import WorkbookInspection
+
+
+@dataclass
+class Job:
+    job_id: str
+    filename: str
+    directory: Path
+    status: JobStatus
+    created_at: datetime
+    updated_at: datetime
+    expires_at: datetime
+    inspection: WorkbookInspection | None = None
+    warnings: list[str] = field(default_factory=list)
+    error: str | None = None
+    filter_mode: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    undated_policy: str | None = None
+    included_path: Path | None = None
+    excluded_path: Path | None = None
+    process_summary: dict | None = None
+    validation: ValidationReport | None = None
+
+    @property
+    def source_path(self) -> Path:
+        return self.directory / "source.xlsx"
+
+
+class JobStore:
+    """Thread-safe job registry backed by temporary directories."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.root = settings.temp_root
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.RLock()
+
+    def create(self, filename: str) -> Job:
+        job_id = new_job_id()
+        directory = self.root / job_id
+        directory.mkdir(mode=0o700, parents=False, exist_ok=False)
+
+        now = datetime.now(UTC)
+        job = Job(
+            job_id=job_id,
+            filename=filename,
+            directory=directory,
+            status=JobStatus.UPLOADED,
+            created_at=now,
+            updated_at=now,
+            expires_at=now + timedelta(seconds=self.settings.job_ttl_seconds),
+        )
+        with self._lock:
+            self._jobs[job_id] = job
+        return job
+
+    def get(self, job_id: str) -> Job:
+        validate_job_id(job_id)
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise JobNotFoundError("The job was not found. Upload the workbook again.")
+            if job.expires_at <= datetime.now(UTC):
+                job.status = JobStatus.EXPIRED
+                raise JobExpiredError("This job has expired. Upload the workbook again.")
+            return job
+
+    def update(self, job_id: str, **fields) -> Job:
+        with self._lock:
+            job = self.get(job_id)
+            for key, value in fields.items():
+                if not hasattr(job, key):
+                    raise AttributeError(f"Unknown job field: {key}")
+                setattr(job, key, value)
+            job.updated_at = datetime.now(UTC)
+            return job
+
+    def delete(self, job_id: str) -> None:
+        with self._lock:
+            job = self._jobs.pop(job_id, None)
+        if job is not None:
+            shutil.rmtree(job.directory, ignore_errors=True)
+
+    def cleanup_expired(self) -> int:
+        now = datetime.now(UTC)
+        with self._lock:
+            expired = [
+                job.job_id
+                for job in self._jobs.values()
+                if job.expires_at <= now or job.status == JobStatus.EXPIRED
+            ]
+        for job_id in expired:
+            self.delete(job_id)
+        return len(expired)
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self._jobs)

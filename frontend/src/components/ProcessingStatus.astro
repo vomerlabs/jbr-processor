@@ -1,0 +1,22 @@
+---
+// Processing state and summary.
+---
+
+<section class="card hidden" id="processing-card">
+  <div
+    style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap"
+  >
+    <div>
+      <h2>Processing</h2>
+      <p class="muted small" id="processing-message"></p>
+    </div>
+    <span id="processing-status" class="badge info">processing</span>
+  </div>
+
+  <div class="progress-track hidden" id="processing-progress">
+    <div class="bar"></div>
+  </div>
+
+  <div id="processing-error" style="margin-top:14px"></div>
+  <div id="processing-summary" style="margin-top:14px"></div>
+</section>

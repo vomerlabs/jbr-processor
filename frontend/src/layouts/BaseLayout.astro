@@ -1,0 +1,48 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = "Split JBR workbooks by transmission date while preserving report layout and calculations.",
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>{title}</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="bar">
+        <div class="brand">
+          <a href="/">JBR Workbook Processor</a>
+          <span>Transmission-date splitting for the JBR template</span>
+        </div>
+        <div class="header-note">
+          Files are processed temporarily and are not sent to external AI
+          services.
+        </div>
+      </div>
+    </header>
+
+    <slot />
+
+    <footer class="footer">
+      <p>
+        Supported workbook: nine-sheet JBR template with{" "}
+        <span class="mono">DATE TRANSMITTED</span>{" "}
+        in column B. Temporary files expire automatically.
+      </p>
+    </footer>
+  </body>
+</html>

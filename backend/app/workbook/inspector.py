@@ -1,0 +1,368 @@
+"""Read-only workbook inspection."""
+
+from __future__ import annotations
+
+import re
+import zipfile
+from pathlib import Path
+
+from openpyxl.worksheet.worksheet import Worksheet
+
+from app.core.errors import WorkbookStructureError
+from app.schemas.workbook import (
+    ExternalReference,
+    FormulaInventorySummary,
+    InputSheetSummary,
+    ReferenceRowSummary,
+    SheetCheck,
+    WorkbookInspection,
+)
+from app.workbook.date_parser import InvalidDateError, parse_date_detailed
+from app.workbook.formula_inventory import (
+    cell_column,
+    cell_row,
+    scan_workbook,
+)
+from app.workbook.io import load_workbook_safe
+from app.workbook.schema import (
+    DATE_COLUMN,
+    DATE_HEADER,
+    EXPECTED_SHEETS,
+    GRAND_TOTAL_LABEL,
+    INPUT_SHEETS,
+    SHEET_ROLES,
+    normalize_label,
+)
+
+SUM_RANGE_RE = re.compile(
+    r"=SUM\(\s*([A-Za-z]+)(\d+)\s*:\s*([A-Za-z]+)(\d+)\s*\)", re.IGNORECASE
+)
+EXTERNAL_LINK_PART_RE = re.compile(r"^xl/externalLinks/externalLink\d+\.xml$")
+
+
+def _load(path: Path, *, data_only: bool):
+    return load_workbook_safe(path, data_only=data_only)
+
+
+def _find_header_row(worksheet: Worksheet) -> int:
+    for row in range(1, min(worksheet.max_row, 15) + 1):
+        value = worksheet.cell(row=row, column=DATE_COLUMN).value
+        if isinstance(value, str) and normalize_label(value) == normalize_label(DATE_HEADER):
+            return row
+    raise WorkbookStructureError(
+        f"Sheet '{worksheet.title}' is missing the {DATE_HEADER} header."
+    )
+
+
+def _find_first_data_row(worksheet: Worksheet, header_row: int) -> int:
+    for row in range(header_row + 1, worksheet.max_row + 1):
+        if worksheet.cell(row=row, column=1).value not in (None, "") or worksheet.cell(
+            row=row, column=DATE_COLUMN
+        ).value not in (None, ""):
+            return row
+    raise WorkbookStructureError(f"Sheet '{worksheet.title}' contains no data rows.")
+
+
+def _find_grand_total_row(worksheet: Worksheet, start_row: int) -> int:
+    target = normalize_label(GRAND_TOTAL_LABEL)
+    for row in range(start_row, worksheet.max_row + 1):
+        for column in range(1, 15):
+            value = worksheet.cell(row=row, column=column).value
+            if isinstance(value, str) and normalize_label(value) == target:
+                return row
+    raise WorkbookStructureError(
+        f"Sheet '{worksheet.title}' is missing the {GRAND_TOTAL_LABEL} row."
+    )
+
+
+def _row_has_record(worksheet: Worksheet, row: int) -> bool:
+    return worksheet.cell(row=row, column=1).value not in (None, "") or worksheet.cell(
+        row=row, column=DATE_COLUMN
+    ).value not in (None, "")
+
+
+def _count_total_range_mismatches(
+    worksheet: Worksheet,
+    total_row: int,
+    expected_start: int,
+    expected_end: int,
+) -> int:
+    mismatches = 0
+    for column in range(1, worksheet.max_column + 1):
+        value = worksheet.cell(row=total_row, column=column).value
+        if not (isinstance(value, str) and value.startswith("=")):
+            continue
+        match = SUM_RANGE_RE.search(value)
+        if not match:
+            continue
+        start_col, start_row, end_col, end_row = match.groups()
+        if (
+            start_col.upper() != end_col.upper()
+            or int(start_row) != expected_start
+            or int(end_row) != expected_end
+        ):
+            mismatches += 1
+    return mismatches
+
+
+def _number(value: object) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return 0.0
+
+
+def _classify_reference_row(
+    worksheet: Worksheet,
+    values_worksheet: Worksheet,
+    sheet_name: str,
+    reference_row: int,
+    total_row: int,
+    referenced_cells: set[str],
+) -> ReferenceRowSummary:
+    ref_cells = sorted(
+        (cell for cell in referenced_cells if cell_row(cell) == reference_row),
+        key=lambda cell: (cell_row(cell), cell_column(cell)),
+    )
+
+    formula_cells = 0
+    dynamic_cells = 0
+    intentional_zero: list[str] = []
+    static_other: list[str] = []
+
+    for cell in ref_cells:
+        value = worksheet[cell].value
+        if isinstance(value, str) and value.startswith("="):
+            formula_cells += 1
+            dynamic_cells += 1
+            continue
+
+        column = cell_column(cell)
+        static_value = _number(values_worksheet[cell].value)
+        total_value = _number(values_worksheet[f"{column}{total_row}"].value)
+
+        # Reference-row snapshots are rounded to two decimals. A half-cent
+        # tolerance keeps 23207.93 (snapshot) equal to 23207.925 (total).
+        if abs(static_value - total_value) <= 0.011:
+            dynamic_cells += 1
+        elif static_value == 0 and total_value != 0:
+            intentional_zero.append(cell)
+        else:
+            static_other.append(cell)
+
+    return ReferenceRowSummary(
+        sheet=sheet_name,
+        reference_row=reference_row,
+        referenced_cells=len(ref_cells),
+        formula_cells=formula_cells,
+        dynamic_cells=dynamic_cells,
+        intentional_zero_cells=intentional_zero,
+        static_other_cells=static_other,
+    )
+
+
+def _external_link_count(path: Path) -> int:
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return sum(1 for name in archive.namelist() if EXTERNAL_LINK_PART_RE.match(name))
+    except zipfile.BadZipFile:
+        return 0
+
+
+def _categorize_external(sheet: str) -> str:
+    if sheet == "NBB SUM":
+        return "nbb_external"
+    if sheet == "CONSO SUM":
+        return "conso_external"
+    return "other_external"
+
+
+def inspect_workbook(path: Path) -> WorkbookInspection:
+    """Inspect a workbook without modifying it."""
+
+    workbook = _load(path, data_only=False)
+    values_workbook = _load(path, data_only=True)
+
+    try:
+        actual_sheets = list(workbook.sheetnames)
+        missing = [name for name in EXPECTED_SHEETS if name not in actual_sheets]
+        if missing:
+            raise WorkbookStructureError(
+                "The workbook is missing expected sheets: " + ", ".join(missing)
+            )
+
+        unexpected = [name for name in actual_sheets if name not in EXPECTED_SHEETS]
+        sheet_order_ok = actual_sheets == EXPECTED_SHEETS
+        warnings_list: list[str] = []
+        if unexpected:
+            warnings_list.append(
+                "Unexpected worksheets detected and will be preserved: "
+                + ", ".join(unexpected)
+            )
+        if not sheet_order_ok:
+            warnings_list.append("Worksheet order differs from the supported template.")
+
+        sheet_checks = [
+            SheetCheck(
+                name=name,
+                role=SHEET_ROLES.get(name),
+                present=name in actual_sheets,
+                position=actual_sheets.index(name) + 1 if name in actual_sheets else None,
+            )
+            for name in EXPECTED_SHEETS
+        ]
+
+        scan = scan_workbook(workbook)
+
+        input_summaries: list[InputSheetSummary] = []
+        reference_rows: list[ReferenceRowSummary] = []
+
+        for sheet_name in INPUT_SHEETS:
+            worksheet = workbook[sheet_name]
+            values_worksheet = values_workbook[sheet_name]
+
+            header_row = _find_header_row(worksheet)
+            data_start = _find_first_data_row(worksheet, header_row)
+            grand_total_row = _find_grand_total_row(worksheet, data_start)
+            data_end = grand_total_row - 1
+
+            if data_end < data_start:
+                raise WorkbookStructureError(
+                    f"Sheet '{sheet_name}' has no records before the grand total."
+                )
+
+            records = 0
+            undated = 0
+            invalid = 0
+            parsed_dates: list = []
+            last_record_row = data_start - 1
+
+            for row in range(data_start, data_end + 1):
+                if not _row_has_record(worksheet, row):
+                    continue
+                records += 1
+                last_record_row = row
+                raw_date = worksheet.cell(row=row, column=DATE_COLUMN).value
+                try:
+                    parsed = parse_date_detailed(raw_date)
+                except InvalidDateError:
+                    invalid += 1
+                    continue
+                if parsed is None:
+                    undated += 1
+                else:
+                    parsed_dates.append(parsed.value)
+
+            if grand_total_row != last_record_row + 1:
+                warnings_list.append(
+                    f"Sheet '{sheet_name}' has blank rows before the grand total."
+                )
+
+            helper_row = grand_total_row + 1
+            reference_row = grand_total_row + 2
+
+            if reference_row > worksheet.max_row:
+                raise WorkbookStructureError(
+                    f"Sheet '{sheet_name}' is missing its report-reference row."
+                )
+
+            reference_has_formula = any(
+                isinstance(worksheet.cell(row=reference_row, column=column).value, str)
+                and worksheet.cell(row=reference_row, column=column).value.startswith("=")
+                for column in range(1, worksheet.max_column + 1)
+            )
+            if not reference_has_formula:
+                warnings_list.append(
+                    f"Sheet '{sheet_name}' has no formulas in its report-reference row."
+                )
+
+            total_mismatches = _count_total_range_mismatches(
+                worksheet, grand_total_row, data_start, last_record_row
+            )
+            if total_mismatches:
+                warnings_list.append(
+                    f"Sheet '{sheet_name}' has {total_mismatches} total formulas "
+                    "that do not match the detected data range."
+                )
+
+            dependencies = scan.report_input_dependencies.get(sheet_name, set())
+            off_reference = sorted(
+                cell for cell in dependencies if cell_row(cell) != reference_row
+            )
+            if off_reference:
+                warnings_list.append(
+                    f"Sheet '{sheet_name}' is referenced by reports outside its "
+                    f"report-reference row: {', '.join(off_reference[:10])}"
+                )
+
+            reference_summary = _classify_reference_row(
+                worksheet,
+                values_worksheet,
+                sheet_name,
+                reference_row,
+                grand_total_row,
+                dependencies,
+            )
+            reference_rows.append(reference_summary)
+            if reference_summary.static_other_cells:
+                warnings_list.append(
+                    f"Sheet '{sheet_name}' has reference cells that match neither the "
+                    "total row nor an intentional zero: "
+                    + ", ".join(reference_summary.static_other_cells[:10])
+                )
+
+            input_summaries.append(
+                InputSheetSummary(
+                    name=sheet_name,
+                    header_row=header_row,
+                    data_start_row=data_start,
+                    data_end_row=last_record_row,
+                    grand_total_row=grand_total_row,
+                    helper_row=helper_row,
+                    reference_row=reference_row,
+                    records=records,
+                    unique_dates=len(set(parsed_dates)),
+                    earliest_date=min(parsed_dates) if parsed_dates else None,
+                    latest_date=max(parsed_dates) if parsed_dates else None,
+                    undated=undated,
+                    invalid_dates=invalid,
+                    total_range_mismatches=total_mismatches,
+                )
+            )
+
+        external_references = [
+            ExternalReference(
+                sheet=item.sheet,
+                cell=item.cell,
+                formula=item.formula,
+                category=_categorize_external(item.sheet),
+            )
+            for item in scan.external_cells
+        ]
+        if external_references:
+            warnings_list.append(
+                f"{len(external_references)} external workbook formula references "
+                "require approved internal replacement."
+            )
+
+        inventory = FormulaInventorySummary(
+            total=scan.total,
+            input_sheets=scan.input_sheets,
+            report_sheets=scan.report_sheets,
+            external_formula_cells=len(scan.external_cells),
+            external_link_count=_external_link_count(path),
+        )
+
+        return WorkbookInspection(
+            sheet_order_ok=sheet_order_ok,
+            expected_sheets=list(EXPECTED_SHEETS),
+            actual_sheets=actual_sheets,
+            sheets=sheet_checks,
+            input_sheets=input_summaries,
+            formula_inventory=inventory,
+            external_references=external_references,
+            reference_rows=reference_rows,
+            warnings=warnings_list,
+        )
+    finally:
+        workbook.close()
+        values_workbook.close()

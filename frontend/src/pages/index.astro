@@ -1,0 +1,50 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import UploadPanel from "../components/UploadPanel.astro";
+---
+
+<BaseLayout title="JBR Workbook Processor">
+  <main class="page">
+    <section class="hero">
+      <h1>Split JBR workbooks by transmission date</h1>
+      <p>
+        Upload the monthly JBR workbook, inspect its sheets and date coverage,
+        then produce included and excluded workbooks with all nine worksheets,
+        rebuilt totals, and recalculated reports.
+      </p>
+    </section>
+
+    <UploadPanel />
+
+    <section class="card">
+      <h2>What the processor does</h2>
+      <div class="grid three" style="margin-top:14px">
+        <div class="stat">
+          <div class="label">1. Inspect</div>
+          <div class="value" style="font-size:0.98rem;font-weight:600">
+            Validates the nine-sheet template, dates, totals, and report
+            dependencies without changing the upload.
+          </div>
+        </div>
+        <div class="stat">
+          <div class="label">2. Split</div>
+          <div class="value" style="font-size:0.98rem;font-weight:600">
+            Assigns every dated record to exactly one output and rebuilds the
+            input summary rows.
+          </div>
+        </div>
+        <div class="stat">
+          <div class="label">3. Recalculate and validate</div>
+          <div class="value" style="font-size:0.98rem;font-weight:600">
+            Repairs report references, recalculates with LibreOffice, and blocks
+            downloads if critical checks fail.
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    import "../scripts/app";
+  </script>
+</BaseLayout>

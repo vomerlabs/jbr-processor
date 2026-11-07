@@ -1,0 +1,214 @@
+{
+  "source": {
+    "sha256": "bb32735b6010a750dde9a429e1a48341a42f97bd9700e3a8722166a0210427d8",
+    "size_bytes": 3032743,
+    "expected_sheets": [
+      "REGULAR '21",
+      "POS '21",
+      "NHTS'21",
+      "LIFETIME '21",
+      "PHIC SUM",
+      "SC SUM",
+      "MSS SUM",
+      "NBB SUM",
+      "CONSO SUM"
+    ]
+  },
+  "sheet_order_ok": true,
+  "input_sheets": {
+    "REGULAR '21": {
+      "header_row": 2,
+      "data_start_row": 4,
+      "data_end_row": 238,
+      "grand_total_row": 239,
+      "helper_row": 240,
+      "reference_row": 241,
+      "records": 235,
+      "unique_dates": 22,
+      "earliest_date": "2026-09-01",
+      "latest_date": "2026-09-30",
+      "undated": 0,
+      "invalid_dates": 0,
+      "total_range_mismatches": 0
+    },
+    "POS '21": {
+      "header_row": 2,
+      "data_start_row": 4,
+      "data_end_row": 629,
+      "grand_total_row": 630,
+      "helper_row": 631,
+      "reference_row": 632,
+      "records": 626,
+      "unique_dates": 22,
+      "earliest_date": "2026-09-01",
+      "latest_date": "2026-09-30",
+      "undated": 0,
+      "invalid_dates": 0,
+      "total_range_mismatches": 0
+    },
+    "NHTS'21": {
+      "header_row": 2,
+      "data_start_row": 4,
+      "data_end_row": 153,
+      "grand_total_row": 154,
+      "helper_row": 155,
+      "reference_row": 156,
+      "records": 150,
+      "unique_dates": 22,
+      "earliest_date": "2026-09-01",
+      "latest_date": "2026-09-30",
+      "undated": 0,
+      "invalid_dates": 0,
+      "total_range_mismatches": 0
+    },
+    "LIFETIME '21": {
+      "header_row": 2,
+      "data_start_row": 4,
+      "data_end_row": 180,
+      "grand_total_row": 181,
+      "helper_row": 182,
+      "reference_row": 183,
+      "records": 177,
+      "unique_dates": 21,
+      "earliest_date": "2026-09-01",
+      "latest_date": "2026-09-30",
+      "undated": 0,
+      "invalid_dates": 0,
+      "total_range_mismatches": 0
+    }
+  },
+  "formula_inventory": {
+    "total": 121800,
+    "input_sheets": 120604,
+    "report_sheets": 1196,
+    "external_formula_cells": 13,
+    "external_link_count": 2
+  },
+  "external_references": [
+    {
+      "sheet": "NBB SUM",
+      "cell": "D15",
+      "formula": "='[2]POS ''21'!GC547",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "E15",
+      "formula": "='[2]NHTS''21'!GC431",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "F15",
+      "formula": "='[2]LIFETIME ''21'!GC469",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "D16",
+      "formula": "='[2]POS ''21'!GD547",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "E16",
+      "formula": "='[2]NHTS''21'!GD431",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "F16",
+      "formula": "='[2]LIFETIME ''21'!GD469",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "D19",
+      "formula": "='[2]POS ''21'!GG547",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "E19",
+      "formula": "='[2]NHTS''21'!GG431",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "F19",
+      "formula": "='[2]LIFETIME ''21'!GG469",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "D20",
+      "formula": "='[2]POS ''21'!GB547",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "E20",
+      "formula": "='[2]NHTS''21'!GB431",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "NBB SUM",
+      "cell": "F20",
+      "formula": "='[2]LIFETIME ''21'!GB469",
+      "category": "nbb_external"
+    },
+    {
+      "sheet": "CONSO SUM",
+      "cell": "C80",
+      "formula": "='[1]NBB SUM'!C93",
+      "category": "conso_external"
+    }
+  ],
+  "reference_rows": {
+    "REGULAR '21": {
+      "sheet": "REGULAR '21",
+      "reference_row": 241,
+      "referenced_cells": 123,
+      "formula_cells": 23,
+      "dynamic_cells": 118,
+      "intentional_zero_cells": [
+        "FY241",
+        "GJ241",
+        "GK241",
+        "GL241",
+        "GM241"
+      ],
+      "static_other_cells": []
+    },
+    "POS '21": {
+      "sheet": "POS '21",
+      "reference_row": 632,
+      "referenced_cells": 149,
+      "formula_cells": 40,
+      "dynamic_cells": 149,
+      "intentional_zero_cells": [],
+      "static_other_cells": []
+    },
+    "NHTS'21": {
+      "sheet": "NHTS'21",
+      "reference_row": 156,
+      "referenced_cells": 150,
+      "formula_cells": 49,
+      "dynamic_cells": 150,
+      "intentional_zero_cells": [],
+      "static_other_cells": []
+    },
+    "LIFETIME '21": {
+      "sheet": "LIFETIME '21",
+      "reference_row": 183,
+      "referenced_cells": 148,
+      "formula_cells": 40,
+      "dynamic_cells": 148,
+      "intentional_zero_cells": [],
+      "static_other_cells": []
+    }
+  },
+  "expected_warnings": [
+    "13 external workbook formula references require approved internal replacement."
+  ]
+}

@@ -1,0 +1,128 @@
+"""End-to-end process API test."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from app.core.security import sha256_file
+
+XLSX_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+)
+
+pytestmark = [pytest.mark.integration, pytest.mark.slow, pytest.mark.lo]
+
+
+@pytest.mark.skipif(
+    shutil.which("soffice") is None,
+    reason="LibreOffice is not installed",
+)
+def test_process_endpoint_one_day(
+    client,
+    reference_workbook_path: Path,
+    settings,
+    tmp_path: Path,
+) -> None:
+    with reference_workbook_path.open("rb") as handle:
+        response = client.post(
+            "/api/v1/workbooks",
+            files={"file": ("workbook.xlsx", handle, XLSX_CONTENT_TYPE)},
+        )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/process",
+        json={
+            "mode": "include_range",
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-01",
+            "undated_policy": "require_review",
+        },
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["status"] == "processing"
+
+    deadline = time.time() + 240
+    status = None
+    while time.time() < deadline:
+        status = client.get(f"/api/v1/jobs/{job_id}/status").json()
+        if status["status"] in {
+            "completed",
+            "validation_failed",
+            "failed",
+        }:
+            break
+        time.sleep(1)
+
+    assert status is not None
+    assert status["status"] == "completed", status
+    assert status["download_available"] is True
+    assert status["validation"]["status"] == "pass"
+    summary = status["process_summary"]
+    assert summary["totals"] == {
+        "original": 1_188,
+        "included": 47,
+        "excluded": 1_141,
+        "undated": 0,
+        "invalid": 0,
+    }
+    assert summary["included"]["external_link_parts_removed"] == 4
+    assert summary["excluded"]["external_link_parts_removed"] == 4
+    assert summary["included"]["injected_cells"] > 0
+
+    assert sha256_file(settings.temp_root / job_id / "source.xlsx") == sha256_file(
+        reference_workbook_path
+    )
+
+    included_path = settings.temp_root / job_id / "outputs" / "included.xlsx"
+    excluded_path = settings.temp_root / job_id / "outputs" / "excluded.xlsx"
+    assert included_path.exists()
+    assert excluded_path.exists()
+
+    for kind in ("included", "excluded"):
+        response = client.get(f"/api/v1/jobs/{job_id}/downloads/{kind}")
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        assert "attachment" in response.headers["content-disposition"]
+        assert kind in response.headers["content-disposition"]
+        assert len(response.content) > 10_000
+
+        downloaded = tmp_path / f"{kind}.xlsx"
+        downloaded.write_bytes(response.content)
+        workbook = openpyxl.load_workbook(downloaded, data_only=True)
+        try:
+            assert workbook["PHIC SUM"]["C10"].value is not None
+            assert workbook["CONSO SUM"]["C80"].value == workbook["NBB SUM"][
+                "C91"
+            ].value
+        finally:
+            workbook.close()
+
+
+@pytest.mark.skipif(
+    shutil.which("soffice") is None,
+    reason="LibreOffice is not installed",
+)
+def test_downloads_blocked_before_processing(
+    client,
+    reference_workbook_path: Path,
+) -> None:
+    with reference_workbook_path.open("rb") as handle:
+        response = client.post(
+            "/api/v1/workbooks",
+            files={"file": ("workbook.xlsx", handle, XLSX_CONTENT_TYPE)},
+        )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+
+    response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "job_state"

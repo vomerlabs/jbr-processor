@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Environment
+.env
+
+# Sensitive workbook fixtures (never commit)
+reference/*.xlsx
+reference/*.xlsm
+backend/tests/fixtures/*.xlsx
+backend/tests/fixtures/*.xlsm
+
+node_modules/
+frontend/dist/
+frontend/.astro/
+frontend/.env
+
+# Temporary processing output
+/tmp/jbr-processor/
+jbr-jobs/
+
+#local folder
+reference/

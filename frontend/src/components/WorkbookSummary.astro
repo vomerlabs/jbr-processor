@@ -1,0 +1,52 @@
+---
+// Workbook inspection summary.
+---
+
+<section class="card hidden" id="workbook-summary">
+  <div
+    style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap"
+  >
+    <div>
+      <h2 id="summary-filename">Workbook</h2>
+      <p class="muted small" id="summary-meta"></p>
+    </div>
+    <span id="summary-status" class="badge neutral">ready</span>
+  </div>
+
+  <div class="grid stats" id="summary-stats" style="margin-top:16px"></div>
+
+  <h3>Worksheet checks</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Worksheet</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th class="num">Position</th>
+        </tr>
+      </thead>
+      <tbody id="sheet-checks"></tbody>
+    </table>
+  </div>
+
+  <h3>Input sheet coverage</h3>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Sheet</th>
+          <th class="num">Records</th>
+          <th class="num">Unique dates</th>
+          <th>Earliest</th>
+          <th>Latest</th>
+          <th class="num">Undated</th>
+          <th class="num">Invalid</th>
+        </tr>
+      </thead>
+      <tbody id="input-counts"></tbody>
+    </table>
+  </div>
+
+  <div id="summary-warnings" style="margin-top:16px"></div>
+</section>

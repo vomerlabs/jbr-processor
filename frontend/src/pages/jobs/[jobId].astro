@@ -1,0 +1,56 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import WorkbookSummary from "../../components/WorkbookSummary.astro";
+import DateFilterForm from "../../components/DateFilterForm.astro";
+import RecordPreview from "../../components/RecordPreview.astro";
+import ProcessingStatus from "../../components/ProcessingStatus.astro";
+import ValidationReport from "../../components/ValidationReport.astro";
+import DownloadPanel from "../../components/DownloadPanel.astro";
+
+const jobId = Astro.params.jobId ?? "";
+---
+
+<BaseLayout title={`Job ${jobId} | JBR Workbook Processor`}>
+  <main class="page" id="job-page" data-job-id={jobId}>
+    <section class="hero">
+      <h1>Process workbook</h1>
+      <p>
+        Review the inspection, choose a transmission-date filter, confirm the
+        counts, and download the validated outputs.{" "}
+        <a href="/">Upload another workbook</a>
+      </p>
+    </section>
+
+    <div class="alert error hidden" id="job-error" role="alert"></div>
+
+    <WorkbookSummary />
+    <DateFilterForm />
+    <RecordPreview />
+    <ProcessingStatus />
+    <ValidationReport />
+    <DownloadPanel />
+
+    <dialog id="confirm-dialog">
+      <div class="dialog-body">
+        <h2>Confirm processing</h2>
+        <p class="muted small">
+          Both workbooks will be built from independent copies of the original.
+          Processing may take up to a couple of minutes.
+        </p>
+        <dl class="summary-list" id="confirm-summary"></dl>
+        <div class="dialog-actions">
+          <button type="button" class="ghost" id="confirm-cancel">
+            Cancel
+          </button>
+          <button type="button" class="primary" id="confirm-process">
+            Confirm and process
+          </button>
+        </div>
+      </div>
+    </dialog>
+  </main>
+
+  <script>
+    import "../../scripts/job";
+  </script>
+</BaseLayout>
