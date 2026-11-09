@@ -216,6 +216,7 @@ button {
 
 input[type="text"],
 input[type="date"],
+input[type="search"],
 select {
   width: 100%;
   min-height: 42px;
@@ -250,6 +251,100 @@ a:focus-visible {
   gap: 10px;
   align-items: center;
   margin-top: 16px;
+}
+
+.icd-filter {
+  border: 0;
+  margin: 18px 0 0;
+  padding: 0;
+}
+
+.icd-filter legend {
+  padding: 0;
+  margin-bottom: 8px;
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+
+.icd-filter legend .badge {
+  margin-left: 8px;
+}
+
+.icd-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.icd-controls input[type="search"] {
+  flex: 1 1 240px;
+  width: auto;
+}
+
+.icd-controls button {
+  min-height: 38px;
+  padding: 7px 12px;
+}
+
+.icd-list {
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #ffffff;
+}
+
+.icd-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 12px;
+  font-weight: 400;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.icd-option:not(:last-of-type) {
+  border-bottom: 1px solid var(--border);
+}
+
+.icd-option:hover {
+  background: var(--surface-muted);
+}
+
+.icd-option input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.icd-code {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.icd-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.icd-empty {
+  margin: 0;
+  padding: 14px;
+  color: var(--muted);
+  text-align: center;
+}
+
+#icd-selection-summary {
+  margin: 8px 0 4px;
 }
 
 button,

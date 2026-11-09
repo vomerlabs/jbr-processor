@@ -101,6 +101,7 @@ def test_padded_merge_and_process(
     assert (
         preview["totals"]["included"]
         + preview["totals"]["not_selected"]
+        + preview["totals"]["code_excluded"]
         + preview["totals"]["undated"]
         == preview["totals"]["original"]
     )

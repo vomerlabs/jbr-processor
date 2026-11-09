@@ -6,11 +6,12 @@ import UploadPanel from "../components/UploadPanel.astro";
 <BaseLayout title="JBR Workbook Processor">
   <main class="page">
     <section class="hero">
-      <h1>Filter JBR workbooks by transmission date</h1>
+      <h1>Filter JBR workbooks by transmission date and ICD-10 code</h1>
       <p>
         Upload one or more monthly JBR workbooks, merge them if needed, inspect
-        their sheets and date coverage, then produce one filtered workbook with
-        all nine worksheets, rebuilt totals, and recalculated reports.
+        their sheets, date coverage, and ICD-10 codes, then produce one filtered
+        workbook with all nine worksheets, rebuilt totals, and recalculated
+        reports.
       </p>
     </section>
 
@@ -22,15 +23,16 @@ import UploadPanel from "../components/UploadPanel.astro";
         <div class="stat">
           <div class="label">1. Inspect</div>
           <div class="value" style="font-size:0.98rem;font-weight:600">
-            Validates the nine-sheet template, dates, totals, and report
-            dependencies without changing the uploads.
+            Validates the nine-sheet template, dates, totals, report
+            dependencies, and ICD-10 codes without changing the uploads.
           </div>
         </div>
         <div class="stat">
           <div class="label">2. Split</div>
           <div class="value" style="font-size:0.98rem;font-weight:600">
-            Keeps every dated record inside the selected range, omits rows
-            without a usable date, and rebuilds the input summary rows.
+            Keeps every dated record inside the selected range and matching the
+            selected ICD-10 codes, omits rows without a usable date, and rebuilds
+            the input summary rows.
           </div>
         </div>
         <div class="stat">

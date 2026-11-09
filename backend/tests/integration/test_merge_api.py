@@ -70,6 +70,8 @@ def test_merge_upload_preview_and_process(
         "original": 2_376,
         "included": 94,
         "not_selected": 2_282,
+        "code_excluded": 0,
+        "uncoded": 0,
         "undated": 0,
         "invalid": 0,
     }
@@ -92,6 +94,8 @@ def test_merge_upload_preview_and_process(
         "original": 2_376,
         "included": 94,
         "not_selected": 2_282,
+        "code_excluded": 0,
+        "uncoded": 0,
         "undated": 0,
         "invalid": 0,
     }

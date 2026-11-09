@@ -2,12 +2,12 @@
 
 Workbook-aware processing for the JBR Excel template. The application accepts
 one or more supported `.xlsx` workbooks, merges multiple uploads in selection
-order, lets the user filter records by `DATE TRANSMITTED`, and produces one
-filtered workbook that retains all nine sheets, the report layout, and the
-calculation behavior.
+order, lets the user filter records by `DATE TRANSMITTED` and optional ICD-10
+codes extracted from column C, and produces one filtered workbook that retains
+all nine sheets, the report layout, and the calculation behavior.
 
-To extract another date range, reprocess the same job with different dates. The
-excluded/complement workbook is not produced.
+To extract another subset, reprocess the same job with different dates or
+ICD-10 codes. The excluded/complement workbook is not produced.
 
 This repository contains the backend, workbook processing engine, validation
 gates, and Astro frontend. Deployment and user acceptance testing remain.
@@ -25,6 +25,8 @@ gates, and Astro frontend. Deployment and user acceptance testing remain.
 - Phase 5: Astro frontend for upload, inspection, preview, processing,
   validation, and download.
 - Phase 6: merged multi-workbook upload and single filtered output.
+- ICD-10 code extraction from column C and a searchable code filter combined
+  with the date range.
 - Later phases: deployment and user acceptance testing.
 
 ## Quick start
@@ -80,21 +82,31 @@ a different frontend origin, set that variable and restart the backend.
 ### Browser workflow
 
 1. Upload one workbook, or select several workbooks to merge.
-2. Review the inspection: sources, sheets, counts, date coverage, and warnings.
+2. Review the inspection: sources, sheets, counts, date coverage, ICD-10 codes
+   extracted from column C, and warnings.
 3. Choose the inclusive start and end dates.
-4. Preview the included and not-selected counts; undated/invalid rows are counted and omitted.
-5. Confirm and process the filtered workbook.
-6. Wait for validation to finish.
-7. Download the filtered workbook.
-8. To extract another range, process the job again with different dates.
+4. Optionally search for and select one or more ICD-10 codes. The date range and
+   code selection are combined; leave every code unchecked to filter by date
+   only.
+5. Preview the included, outside-range, code-excluded, and undated counts;
+   undated/invalid rows are counted and omitted.
+6. Confirm and process the filtered workbook.
+7. Wait for validation to finish.
+8. Download the filtered workbook.
+9. To extract another subset, process the job again with different dates or
+   ICD-10 codes.
 
 Multiple uploads are merged in selection order. The first workbook supplies the
 template, headers, report sheets, formatting, and print settings. Duplicate
 records are appended as separate records; they are never silently removed.
 Records with a blank or unparseable `DATE TRANSMITTED` are counted as undated
-or invalid and omitted automatically; there is no disposition step. Filtered
-rows are sorted by `DATE TRANSMITTED` ascending, and the `NO` column is
-renumbered `1..N` in each input sheet.
+or invalid and omitted automatically; there is no disposition step. ICD-10
+values are extracted from column C, split on `/`, `+`, `;`, `,`, `|`, and
+whitespace, and exposed as filter options. When at least one code is selected,
+a record is kept only if column C contains one of the selected codes; dated
+records with no code are counted as uncoded and omitted. Filtered rows are
+sorted by `DATE TRANSMITTED` ascending, and the `NO` column is renumbered `1..N`
+in each input sheet.
 
 Processing uses LibreOffice and may take a minute or two. Merged uploads take
 longer because the combined source is recalculated during upload. Downloads are
@@ -119,20 +131,22 @@ JOB=your-job-id
 
 curl -s -X POST "http://localhost:8000/api/v1/jobs/$JOB/preview" \
   -H 'Content-Type: application/json' \
-  -d '{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}'
+  -d '{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","icd10_codes":["A09.9"]}'
 
 curl -s -X POST "http://localhost:8000/api/v1/jobs/$JOB/process" \
   -H 'Content-Type: application/json' \
-  -d '{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}'
+  -d '{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","icd10_codes":["A09.9"]}'
 
 curl -s "http://localhost:8000/api/v1/jobs/$JOB/status"
 
 curl -OJ "http://localhost:8000/api/v1/jobs/$JOB/downloads/included"
 ```
 
-Replace `YYYY-MM-DD` with dates from the inspection result. The single remaining
-download is the filtered workbook. To extract a different range, call preview
-and process again with different dates.
+Replace `YYYY-MM-DD` with dates from the inspection result. `icd10_codes` is
+optional; omit it, pass `null`, or pass `[]` to filter by date only. Codes must
+come from `GET /api/v1/jobs/{job_id}` (`inspection.icd10.codes`). The single
+remaining download is the filtered workbook. To extract a different subset,
+call preview and process again with different dates or codes.
 
 ### Tests
 
@@ -192,8 +206,8 @@ npm run start
 The frontend uses:
 
 - `/` for upload, merge selection, and inspection.
-- `/jobs/{job_id}` for inspection, source summaries, date filter, preview,
-  processing, validation, and the filtered download.
+- `/jobs/{job_id}` for inspection, source summaries, date and ICD-10 filters,
+  preview, processing, validation, and the filtered download.
 
 ## API
 
@@ -203,7 +217,7 @@ The frontend uses:
 | `POST` | `/api/v1/workbooks` | Upload one or more `.xlsx` workbooks and inspect them |
 | `GET` | `/api/v1/jobs/{job_id}` | Inspection result, source summaries, and job status |
 | `GET` | `/api/v1/jobs/{job_id}/status` | Lightweight status |
-| `POST` | `/api/v1/jobs/{job_id}/preview` | Included/not-selected/undated counts |
+| `POST` | `/api/v1/jobs/{job_id}/preview` | Included/outside-range/code-excluded/undated counts |
 | `POST` | `/api/v1/jobs/{job_id}/process` | Start asynchronous processing |
 | `GET` | `/api/v1/jobs/{job_id}/downloads/included` | Download the filtered workbook |
 
@@ -213,11 +227,15 @@ field remains supported. The preview and process endpoints accept the same body:
 ```json
 {
   "start_date": "YYYY-MM-DD",
-  "end_date": "YYYY-MM-DD"
+  "end_date": "YYYY-MM-DD",
+  "icd10_codes": ["A09.9", "J18.92"]
 }
 ```
 
-There is no filter mode: the date range is always an inclusive include filter.
+`icd10_codes` is optional. An omitted, `null`, or empty list means no ICD-10
+filter. When codes are present, the date range and code selection are both
+applied: a record must fall inside the range and contain at least one selected
+code. Codes are matched only against values extracted from the inspection.
 Records with a blank or unparseable `DATE TRANSMITTED` are counted as
 undated/invalid and omitted from the filtered workbook.
 The process endpoint returns `202` with status `processing`. Poll
@@ -244,6 +262,8 @@ means the output was produced but at least one critical check failed.
   columns, because that data would otherwise be lost.
 - The combined source is recalculated before inspection, so multi-file upload
   requires LibreOffice.
+- ICD-10 codes are re-extracted from column C of the combined records after
+  merge, so the filter list is the union of the uploaded sources.
 - Single-file upload bypasses the merge step.
 - The combined source and all uploads expire with the job.
 
@@ -254,6 +274,7 @@ endpoint. It contains:
 
 - structural checks for the filtered output,
 - record fingerprint reconciliation against the combined source,
+- ICD-10 filter consistency: every included record contains a selected code,
 - formula-error and cached-value checks,
 - input total reconciliation for plain `SUM` total columns,
 - full-range report identity when the filter selects every record,
@@ -314,5 +335,7 @@ All settings use the `JBR_` environment prefix.
 
 ## Privacy
 
-Workbook contents are sensitive. The inspector never returns row-level values,
-never logs cell values, and never sends workbook data to external services.
+Workbook contents are sensitive. The inspector returns distinct ICD-10 code
+values and aggregate counts solely as filter options; it never returns
+row-level values, names, serials, or paths, never logs cell values, and never
+sends workbook data to external services.

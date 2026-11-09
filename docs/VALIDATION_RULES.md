@@ -22,18 +22,26 @@ checks pass.
 For each input sheet:
 
 ```text
-original records = included records + not-selected records + undated records
+original records = included records
+                 + not-selected records (outside the date range)
+                 + code-excluded records (ICD-10 filter)
+                 + undated records
 ```
 
-`not-selected` means dated records outside the range. `undated` means blank or
-unparseable dates. Undated records are always omitted from the output; `invalid`
-is a subset of `undated`.
+`not-selected` means dated records outside the range. `code-excluded` means
+dated in-range records that do not contain a selected ICD-10 code; `uncoded` is
+the subset with no usable code. `undated` means blank or unparseable dates.
+Undated records are always omitted from the output; `invalid` is a subset of
+`undated`.
 
 Additional checks:
 
 - Undated rows are never included and never duplicated.
-- No record is in more than one of included, not selected, or undated.
+- No record is in more than one of included, not selected, code-excluded, or
+  undated; `uncoded` is a subset of `code-excluded`.
 - Every eligible record appears exactly once in the filtered output.
+- Every included record contains at least one selected ICD-10 code when the
+  code filter is active.
 - Original relative row order is preserved.
 - Preview counts match output counts.
 - Each record has a stable source identity (source row index plus normalized
@@ -80,8 +88,11 @@ Additional checks:
   reported intentional zeros are preserved.
 - `report_references` — no report formula points at an old reference row,
   old grand-total row, or external workbook.
-- `record_partition` — every record is included, not selected, or undated exactly
-  once; the three sets are disjoint and cover the original.
+- `record_partition` — every record is included, outside the date range,
+  code-excluded, or undated exactly once; the four sets are disjoint and cover
+  the original.
+- `code_filter_consistency` — when the ICD-10 filter is active, every included
+  output row contains at least one selected code.
 - `record_reconciliation` — output records match the selected source rows by
   fingerprint and order.
 - `report_formula_errors` — no error values or missing cached results in the five
@@ -106,10 +117,11 @@ check.
 
 ## Full-range identity
 
-When `included_total == original_total` and `not_selected_total == 0`, every
-numeric report cell in the filtered output is compared with the source. This
-preserves the old full-range regression guarantee. For partial filters, no
-equivalent source comparison is possible without the excluded workbook.
+When `included_total == original_total`, `not_selected_total == 0`, and
+`code_excluded_total == 0`, every numeric report cell in the filtered output is
+compared with the source. This preserves the old full-range regression
+guarantee. For partial filters, no equivalent source comparison is possible
+without the excluded workbook.
 
 ## Record fingerprints
 

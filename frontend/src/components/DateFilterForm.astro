@@ -1,13 +1,15 @@
 ---
-// Date filter and processing controls.
+// Date and ICD-10 filter and processing controls.
+import Icd10Filter from "./Icd10Filter.astro";
 ---
 
 <section class="card hidden" id="filter-card">
   <h2>Filter records</h2>
   <p class="lead">
-    Start and end dates are inclusive. Only matching records are kept in the
-    filtered workbook. Records without a usable DATE TRANSMITTED are omitted
-    automatically. Reprocess with different dates to extract another range.
+    Start and end dates are inclusive. Optionally select one or more ICD-10
+    codes extracted from column C; a record must pass both filters. Records
+    without a usable DATE TRANSMITTED are omitted automatically. Reprocess with
+    different dates or codes to extract another subset.
   </p>
 
   <form id="filter-form" novalidate>
@@ -22,6 +24,8 @@
         <input id="end-date" type="date" required />
       </div>
     </div>
+
+    <Icd10Filter />
 
     <p class="hint">
       Filtered rows are sorted by DATE TRANSMITTED ascending; the NO column is

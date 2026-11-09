@@ -36,6 +36,27 @@ class InputSheetSummary(BaseModel):
     invalid_dates: int = 0
     total_range_mismatches: int = 0
     unexpected_column_values: int = 0
+    icd10_available: bool = False
+    icd10_header_row: int | None = None
+    icd10_coded: int = 0
+    icd10_uncoded: int = 0
+    icd10_distinct_codes: int = 0
+
+
+class Icd10CodeCount(BaseModel):
+    code: str
+    records: int
+
+
+class Icd10Summary(BaseModel):
+    available: bool = False
+    reason: str | None = None
+    column: str = "C"
+    header: str = "ICD-10 CODE"
+    distinct_codes: int = 0
+    coded_records: int = 0
+    uncoded_records: int = 0
+    codes: list[Icd10CodeCount] = Field(default_factory=list)
 
 
 class ReferenceRowSummary(BaseModel):
@@ -73,4 +94,5 @@ class WorkbookInspection(BaseModel):
     formula_inventory: FormulaInventorySummary
     external_references: list[ExternalReference]
     reference_rows: list[ReferenceRowSummary]
+    icd10: Icd10Summary = Field(default_factory=Icd10Summary)
     warnings: list[str] = Field(default_factory=list)

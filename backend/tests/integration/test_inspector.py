@@ -95,3 +95,24 @@ def test_inspection_matches_verified_baseline(reference_workbook_path: Path) -> 
     assert references["LIFETIME '21"].formula_cells == 40
     assert references["LIFETIME '21"].intentional_zero_cells == []
     assert references["LIFETIME '21"].static_other_cells == []
+
+    icd10 = result.icd10
+    assert icd10.available is True
+    assert icd10.distinct_codes == 156
+    assert icd10.coded_records == 1_188
+    assert icd10.uncoded_records == 0
+    counts = {item.code: item.records for item in icd10.codes}
+    assert counts["J18.92"] == 131
+    assert counts["A09.9"] == 100
+    assert counts["99460"] == 124
+    expected_icd = {
+        "REGULAR '21": 65,
+        "POS '21": 111,
+        "NHTS'21": 60,
+        "LIFETIME '21": 65,
+    }
+    for name, distinct in expected_icd.items():
+        assert summaries[name].icd10_available is True
+        assert summaries[name].icd10_distinct_codes == distinct
+        assert summaries[name].icd10_coded == summaries[name].records
+        assert summaries[name].icd10_uncoded == 0

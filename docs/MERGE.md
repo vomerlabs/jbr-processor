@@ -13,8 +13,11 @@ uploaded, the backend merges them into one combined source before filtering.
   combined input sheets.
 - The combined source is recalculated with LibreOffice, inspected, and then used
   for preview and processing.
-- The job produces one filtered workbook. To extract another date range,
-  reprocess the job with different dates, including after a completed run.
+- ICD-10 codes are re-extracted from column C of the combined records, so the
+  filter list is the union of the uploaded sources.
+- The job produces one filtered workbook. To extract another subset,
+  reprocess the job with different dates or ICD-10 codes, including after a
+  completed run.
 - Records with a blank or invalid `DATE TRANSMITTED` from any source are counted
   and omitted by the filter.
 
@@ -87,8 +90,8 @@ For merged jobs the validator checks:
 - the combined records match the concatenated source records, per sheet, in
   upload order;
 - the filtered records match the combined source;
-- the standard structural, formula, reference, input-total, and report-layout
-  checks.
+- the standard structural, formula, reference, input-total, report-layout, and
+  ICD-10 filter-consistency checks.
 
 When the filter selects every record, full-range report values are also compared
 against the combined source. Partial-range report values are not numerically

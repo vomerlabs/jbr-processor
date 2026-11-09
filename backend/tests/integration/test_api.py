@@ -117,17 +117,99 @@ def test_preview_counts(real_job) -> None:
         "original": 1_188,
         "included": 47,
         "not_selected": 1_141,
+        "code_excluded": 0,
+        "uncoded": 0,
         "undated": 0,
         "invalid": 0,
     }
     for sheet in preview["sheets"]:
-        assert sheet["included"] + sheet["not_selected"] == sheet["original"]
+        assert (
+            sheet["included"]
+            + sheet["not_selected"]
+            + sheet["code_excluded"]
+            + sheet["undated"]
+            == sheet["original"]
+        )
 
     response = client.post(
         f"/api/v1/jobs/{job_id}/preview",
         json={
             "start_date": "2026-09-30",
             "end_date": "2026-09-01",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_filter"
+
+
+@pytest.mark.integration
+def test_preview_icd10_code_filter(real_job) -> None:
+    client, body, _ = real_job
+    job_id = body["job_id"]
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes": ["A09.9"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["code_filter_active"] is True
+    assert preview["selected_codes"] == ["A09.9"]
+    assert preview["totals"] == {
+        "original": 1_188,
+        "included": 100,
+        "not_selected": 0,
+        "code_excluded": 1_088,
+        "uncoded": 0,
+        "undated": 0,
+        "invalid": 0,
+    }
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-01",
+            "icd10_codes": ["A09.9"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["totals"] == {
+        "original": 1_188,
+        "included": 5,
+        "not_selected": 1_141,
+        "code_excluded": 42,
+        "uncoded": 0,
+        "undated": 0,
+        "invalid": 0,
+    }
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes": ["not-a-code"],
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_filter"
+
+
+@pytest.mark.integration
+def test_process_rejects_unknown_icd10_code(real_job) -> None:
+    client, body, _ = real_job
+    response = client.post(
+        f"/api/v1/jobs/{body['job_id']}/process",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes": ["not-a-code"],
         },
     )
     assert response.status_code == 422

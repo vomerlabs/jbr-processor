@@ -22,7 +22,7 @@ from app.schemas.validation import (
 from app.workbook.classifier import validate_range
 from app.workbook.io import load_workbook_safe
 from app.workbook.pipeline import process_workbook
-from app.workbook.split_plan import build_split_plan
+from app.workbook.split_plan import build_split_plan, validate_selected_codes
 from app.workbook.validator import validate_outputs
 
 router = APIRouter(prefix="/jobs", tags=["processing"])
@@ -33,11 +33,14 @@ def _process_summary(plan, result, validation: ValidationReport) -> dict:
     return {
         "start_date": plan.start_date.isoformat(),
         "end_date": plan.end_date.isoformat(),
+        "icd10_codes": list(plan.selected_codes),
         "validation_status": validation.status.value,
         "totals": {
             "original": plan.original_total,
             "included": plan.included_total,
             "not_selected": plan.not_selected_total,
+            "code_excluded": plan.code_excluded_total,
+            "uncoded": plan.uncoded_total,
             "undated": plan.undated_total,
             "invalid": plan.invalid_total,
         },
@@ -47,6 +50,8 @@ def _process_summary(plan, result, validation: ValidationReport) -> dict:
                 "original": sheet.original_count,
                 "included": sheet.included_count,
                 "not_selected": sheet.not_selected_count,
+                "code_excluded": sheet.code_excluded_count,
+                "uncoded": sheet.uncoded_count,
                 "undated": sheet.undated_count,
                 "invalid": sheet.invalid_count,
             }
@@ -77,6 +82,7 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
                     job.inspection,
                     start_date=payload.start_date,
                     end_date=payload.end_date,
+                    selected_codes=payload.icd10_codes,
                 )
             finally:
                 workbook.close()
@@ -189,6 +195,7 @@ async def process_job(
         raise JobStateError("The job is not ready for processing.")
 
     validate_range(payload.start_date, payload.end_date)
+    validate_selected_codes(job.inspection, payload.icd10_codes)
 
     store.update(
         job_id,

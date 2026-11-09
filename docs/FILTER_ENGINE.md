@@ -11,19 +11,35 @@ classifies it:
 
 - Dated records use the inclusive start/end range.
 - Matching records are included.
-- Non-matching dated records are tracked as `not_selected` for preview and
-  partition checks, but are not written to the output.
+- Non-matching dated records are tracked as `not_selected` (outside the date
+  range) for preview and partition checks, but are not written to the output.
+- If one or more ICD-10 codes are selected, dated in-range records whose column
+  C contains no selected code are tracked as `code_excluded`; the subset with
+  no usable code is also tracked as `uncoded`. Both are omitted from the output.
 - Blank or invalid dates are tracked as `undated` (with invalid dates also
   counted in `invalid_rows`) and are always omitted from the output. There is
   no policy, review, or stop step.
 
 The plan keeps source row numbers in ascending order. It verifies that every
-original record is included, not selected, or undated, and that the three sets
-are disjoint.
+original record is included, not selected, code-excluded, or undated, and that
+the four sets are disjoint. `uncoded` is a subset of `code_excluded`.
 
 Included rows are sorted by parsed `DATE TRANSMITTED` ascending. Ties keep their
 combined-source order. The filtered output renumbers the display-only `NO`
 column `1..N`; the combined source itself is not reordered.
+
+## ICD-10 code filter
+
+- The option list comes from the inspection of the combined source. Codes are
+  matched exactly after trimming, whitespace collapsing, and uppercasing.
+- A cell with multiple codes matches when any one of its codes is selected.
+- Selecting zero codes means no code filter; all dated records pass the code
+  step, including records with no code.
+- Selecting one or more codes makes the date range and code selection an AND:
+  the record must be in range and contain at least one selected code. Records
+  with no code are omitted and counted in `uncoded`.
+- Unknown selections are rejected with `invalid_filter` before the workbook is
+  processed.
 
 ## Rebuild
 
@@ -73,7 +89,9 @@ After a build:
 
 - The output contains all nine sheets in the original order.
 - Each input sheet's records are the selected source rows in original order.
-- `included + not_selected + undated = original`; `invalid` is a subset of `undated`.
+- `included + not_selected + code_excluded + undated = original`;
+  `invalid` is a subset of `undated`, and `uncoded` is a subset of
+  `code_excluded`.
 - Totals ending at `GRAND TOTAL - 1` in a padded template are rewritten to the
   filtered last record.
 - Report formulas referencing the old reference row or grand-total row are

@@ -24,6 +24,7 @@ from app.workbook.formula_rewriter import (
     find_external_formulas,
     find_stale_report_references,
 )
+from app.workbook.icd10 import parse_codes
 from app.workbook.io import load_workbook_safe
 from app.workbook.row_rebuilder import index_cells
 from app.workbook.schema import (
@@ -31,6 +32,9 @@ from app.workbook.schema import (
     DATE_HEADER,
     EXPECTED_SHEETS,
     GRAND_TOTAL_LABEL,
+    ICD10_COLUMN,
+    ICD10_HEADER,
+    ICD10_HEADER_LABELS,
     INPUT_SHEETS,
     NO_COLUMN,
     REPORT_SHEETS,
@@ -159,6 +163,7 @@ def _input_structure(
     problems: list[str] = []
     summaries = {summary.name: summary for summary in inspection.input_sheets}
     builds = {build.sheet: build for build in build_sheets}
+    icd_labels = {normalize_label(label) for label in ICD10_HEADER_LABELS}
 
     for sheet_name in INPUT_SHEETS:
         summary = summaries[sheet_name]
@@ -171,6 +176,17 @@ def _input_structure(
             and normalize_label(header) == normalize_label(DATE_HEADER)
         ):
             problems.append(f"{sheet_name}: date header missing")
+
+        if summary.icd10_available:
+            icd_header_row = summary.icd10_header_row or summary.header_row
+            icd_header = worksheet.cell(
+                row=icd_header_row, column=ICD10_COLUMN
+            ).value
+            if not (
+                isinstance(icd_header, str)
+                and normalize_label(icd_header) in icd_labels
+            ):
+                problems.append(f"{sheet_name}: {ICD10_HEADER} header missing")
 
         expected_end = 4 + len(build.selected_rows) - 1
         if build.data_end_row != expected_end:
@@ -345,27 +361,38 @@ def _partition(plan: SplitPlan) -> ValidationCheck:
         original = set(sheet.original_rows)
         included = set(sheet.included_rows)
         not_selected = set(sheet.not_selected_rows)
+        code_excluded = set(sheet.code_excluded_rows)
+        uncoded = set(sheet.uncoded_rows)
         undated = set(sheet.undated_rows)
 
         if (
             len(included) != len(sheet.included_rows)
             or len(not_selected) != len(sheet.not_selected_rows)
+            or len(code_excluded) != len(sheet.code_excluded_rows)
+            or len(uncoded) != len(sheet.uncoded_rows)
             or len(undated) != len(sheet.undated_rows)
         ):
             problems.append(f"{sheet.sheet}: duplicate rows in the filter plan")
 
         if (
             not included.isdisjoint(not_selected)
+            or not included.isdisjoint(code_excluded)
             or not included.isdisjoint(undated)
+            or not not_selected.isdisjoint(code_excluded)
             or not not_selected.isdisjoint(undated)
-            or (included | not_selected | undated) != original
+            or not code_excluded.isdisjoint(undated)
+            or (included | not_selected | code_excluded | undated) != original
         ):
             problems.append(f"{sheet.sheet}: records were lost or duplicated")
+
+        if not uncoded <= code_excluded:
+            problems.append(f"{sheet.sheet}: uncoded records are not code-excluded")
 
     return _check(
         "record_partition",
         not problems,
-        "Every record is included, not selected, or omitted as undated exactly once."
+        "Every record is included, outside the date range, excluded by ICD-10, "
+        "or omitted as undated exactly once."
         if not problems
         else "Record partitioning failed.",
         details={"problems": problems[:10]} if problems else None,
@@ -422,6 +449,52 @@ def _record_reconciliation(
         }
         if problems
         else {"compared": compared},
+    )
+
+
+def _code_filter_consistency(
+    output: Workbook,
+    plan: SplitPlan,
+    build_sheets: list[SheetBuildResult],
+) -> ValidationCheck:
+    if not plan.code_filter_active:
+        return _check(
+            "code_filter_consistency",
+            True,
+            "No ICD-10 code filter was applied.",
+        )
+
+    selected = set(plan.selected_codes)
+    problems: list[str] = []
+    checked = 0
+    for build in build_sheets:
+        worksheet = output[build.sheet]
+        for row in range(build.data_start_row, build.data_end_row + 1):
+            codes = set(
+                parse_codes(
+                    worksheet.cell(row=row, column=ICD10_COLUMN).value
+                )
+            )
+            checked += 1
+            if not codes & selected:
+                problems.append(
+                    f"{build.sheet}: included record does not match the "
+                    "ICD-10 selection"
+                )
+                break
+
+    return _check(
+        "code_filter_consistency",
+        not problems,
+        f"All {checked} included records match the selected ICD-10 codes."
+        if not problems
+        else "Included records do not match the ICD-10 selection.",
+        details={
+            "checked": checked,
+            "problems": problems[:10],
+        }
+        if problems
+        else {"checked": checked},
     )
 
 
@@ -801,6 +874,9 @@ def validate_outputs(
         checks.append(
             _record_reconciliation(source, output, build.sheets)
         )
+        checks.append(
+            _code_filter_consistency(output, plan, build.sheets)
+        )
         if sources and len(sources) > 1:
             checks.append(_merge_integrity(sources, source, inspection))
 
@@ -812,7 +888,11 @@ def validate_outputs(
         checks.append(
             _included_totals(output, output_values, build.sheets, numeric_tolerance)
         )
-        if plan.included_total == plan.original_total and plan.not_selected_total == 0:
+        if (
+            plan.included_total == plan.original_total
+            and plan.not_selected_total == 0
+            and plan.code_excluded_total == 0
+        ):
             checks.append(
                 _full_range_identity(
                     source_values, output_values, numeric_tolerance

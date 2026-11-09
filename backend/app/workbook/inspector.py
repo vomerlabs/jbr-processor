@@ -23,6 +23,11 @@ from app.workbook.formula_inventory import (
     cell_row,
     scan_workbook,
 )
+from app.workbook.icd10 import (
+    SheetCodeStats,
+    build_icd10_summary,
+    extract_sheet_codes,
+)
 from app.workbook.io import load_workbook_safe
 from app.workbook.schema import (
     DATE_COLUMN,
@@ -243,6 +248,7 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
 
         input_summaries: list[InputSheetSummary] = []
         reference_rows: list[ReferenceRowSummary] = []
+        icd_stats_by_sheet: dict[str, SheetCodeStats] = {}
 
         for sheet_name in INPUT_SHEETS:
             worksheet = workbook[sheet_name]
@@ -285,6 +291,13 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                     f"Sheet '{sheet_name}' has pre-filled template rows before the "
                     "grand total."
                 )
+
+            icd_stats = extract_sheet_codes(
+                worksheet,
+                data_start_row=data_start,
+                data_end_row=last_record_row,
+            )
+            icd_stats_by_sheet[sheet_name] = icd_stats
 
             helper_row = grand_total_row + 1
             reference_row = grand_total_row + 2
@@ -372,8 +385,16 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                     invalid_dates=invalid,
                     total_range_mismatches=total_mismatches,
                     unexpected_column_values=unexpected_count,
+                    icd10_available=icd_stats.available,
+                    icd10_header_row=icd_stats.header_row,
+                    icd10_coded=icd_stats.coded_records,
+                    icd10_uncoded=icd_stats.uncoded_records,
+                    icd10_distinct_codes=icd_stats.distinct_codes,
                 )
             )
+
+        icd10_summary, icd10_warnings = build_icd10_summary(icd_stats_by_sheet)
+        warnings_list.extend(icd10_warnings)
 
         external_references = [
             ExternalReference(
@@ -407,6 +428,7 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
             formula_inventory=inventory,
             external_references=external_references,
             reference_rows=reference_rows,
+            icd10=icd10_summary,
             warnings=warnings_list,
         )
     finally:

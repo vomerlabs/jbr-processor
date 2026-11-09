@@ -48,6 +48,31 @@ sheets are rejected. Extra sheets are preserved and reported as a warning.
 Date coverage in the fixture spans the detected transmission period. There are
 no blank or invalid transmission dates in the fixture.
 
+## ICD-10 code column (C)
+
+- The header label `ICD-10 CODE` is at `C3`. The accepted variants are
+  `ICD-10 CODE`, `ICD 10 CODE`, `ICD10 CODE`, and `ICD-10`.
+- Column C is hidden on input sheets and is read from the detected data start
+  row through the last actual record row. Padded template rows are ignored.
+- Values are literal text or numbers. Formula, error (`#...`), and overlong
+  values are treated as records without a code and reported as a warning.
+- Normalization trims and collapses whitespace and uppercases the value.
+  Punctuation is preserved, so distinct spellings remain distinct options.
+- A cell is split into codes on `/`, `+`, `;`, `,`, `|`, and whitespace.
+  Duplicate values inside one cell are counted once. A record with multiple
+  codes counts once under each code, so code counts can sum above the record
+  count.
+- Every record is either coded (at least one usable value) or uncoded.
+  `coded + uncoded = records` per sheet.
+- A missing header disables ICD-10 filtering for the workbook but does not
+  reject the upload; date-only processing still works.
+- More than 2,000 distinct values disables code filtering rather than returning
+  an unbounded option list.
+
+The verified fixture has 156 distinct codes, 1,188 coded records, and 0 uncoded
+records. Distinct codes per sheet are 65 (`REGULAR '21`), 111 (`POS '21`),
+60 (`NHTS'21`), and 65 (`LIFETIME '21`).
+
 ## Summary block
 
 The three rows after the last record are structural:
@@ -133,6 +158,8 @@ These are present in the fixture and must not be mistaken for requirements:
 
 - Never hard-code the fixture counts, dates, or row numbers.
 - Discover the header row by matching `DATE TRANSMITTED` in column B.
+- Discover the `ICD-10 CODE` header in column C above the data region. If it is
+  missing, keep the workbook but disable ICD-10 code filtering.
 - Discover the grand total row by the `GRAND TOTAL` label.
 - Derive helper and reference rows as `grand_total + 1` and `grand_total + 2`.
 - Verify every total `SUM` range ends at the discovered last record row or at `GRAND TOTAL - 1`.

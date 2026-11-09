@@ -10,6 +10,7 @@ import {
   processJob,
   type JobResponse,
   type JobStatus,
+  type Icd10CodeCount,
   type PreviewRequest,
   type PreviewResponse,
   type ProcessSummary,
@@ -133,6 +134,8 @@ class JobPage {
   private pollTimer: number | null = null;
   private pollStartedAt = 0;
   private pollFailures = 0;
+  private selectedCodes = new Set<string>();
+  private icdCodes: Icd10CodeCount[] = [];
 
   constructor() {
     const page = byId<HTMLElement>("job-page");
@@ -170,6 +173,7 @@ class JobPage {
     }
 
     this.bindForm();
+    this.bindIcdControls();
     this.bindDialog();
 
     try {
@@ -218,6 +222,197 @@ class JobPage {
     processButton?.addEventListener("click", () => this.openConfirmation());
   }
 
+  private bindIcdControls() {
+    byId<HTMLInputElement>("icd-search")?.addEventListener("input", () => {
+      this.applyIcdSearch();
+    });
+    byId<HTMLButtonElement>("icd-select-visible")?.addEventListener(
+      "click",
+      () => {
+        this.selectVisibleCodes();
+      },
+    );
+    byId<HTMLButtonElement>("icd-clear")?.addEventListener("click", () => {
+      this.clearCodes();
+    });
+    byId<HTMLElement>("icd-list")?.addEventListener("change", (event) => {
+      this.onIcdToggle(event);
+    });
+  }
+
+  private onIcdToggle(event: Event) {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.type !== "checkbox") return;
+    if (target.checked) {
+      this.selectedCodes.add(target.value);
+    } else {
+      this.selectedCodes.delete(target.value);
+    }
+    this.updateIcdSelectionUi();
+    this.invalidatePreview();
+  }
+
+  private applyIcdSearch() {
+    const query =
+      byId<HTMLInputElement>("icd-search")?.value.trim().toLowerCase() ?? "";
+    const options = this.icdOptionNodes();
+    let visible = 0;
+    for (const option of options) {
+      const code = option.dataset.code?.toLowerCase() ?? "";
+      const hidden = query.length > 0 && !code.includes(query);
+      option.classList.toggle("hidden", hidden);
+      if (!hidden) visible += 1;
+    }
+
+    const list = byId<HTMLElement>("icd-list");
+    const empty = byId<HTMLElement>("icd-empty");
+    if (empty) empty.classList.toggle("hidden", visible > 0);
+    list?.classList.toggle("hidden", options.length === 0);
+  }
+
+  private selectVisibleCodes() {
+    const query =
+      byId<HTMLInputElement>("icd-search")?.value.trim().toLowerCase() ?? "";
+    for (const option of this.icdOptionNodes()) {
+      const code = option.dataset.code ?? "";
+      if (query.length > 0 && !code.toLowerCase().includes(query)) continue;
+      this.selectedCodes.add(code);
+      const checkbox = option.querySelector<HTMLInputElement>(
+        'input[type="checkbox"]',
+      );
+      if (checkbox) checkbox.checked = true;
+    }
+    this.updateIcdSelectionUi();
+    this.invalidatePreview();
+  }
+
+  private clearCodes() {
+    if (this.selectedCodes.size === 0) return;
+    this.selectedCodes.clear();
+    for (const checkbox of document.querySelectorAll<HTMLInputElement>(
+      "#icd-list input[type='checkbox']",
+    )) {
+      checkbox.checked = false;
+    }
+    this.updateIcdSelectionUi();
+    this.invalidatePreview();
+  }
+
+  private icdOptionNodes(): HTMLElement[] {
+    const list = byId<HTMLElement>("icd-list");
+    if (!list) return [];
+    return Array.from(list.querySelectorAll<HTMLElement>(".icd-option"));
+  }
+
+  private updateIcdSelectionUi() {
+    const count = this.selectedCodes.size;
+    const badge = byId("icd-selected-count");
+    if (badge) {
+      badge.textContent = count === 0 ? "All codes" : `${count} selected`;
+      badge.className = `badge ${count === 0 ? "neutral" : "info"}`;
+    }
+
+    const summary = byId("icd-selection-summary");
+    if (summary) {
+      if (count === 0) {
+        summary.textContent =
+          "No codes selected — all records pass the ICD-10 step.";
+      } else {
+        const codes = [...this.selectedCodes].sort();
+        const shown = codes.slice(0, 6).join(", ");
+        const extra = codes.length > 6 ? `, +${codes.length - 6} more` : "";
+        summary.textContent =
+          count === 1
+            ? `1 code selected — only records containing ${shown} are kept.`
+            : `${count} codes selected — only records containing at least one are kept (${shown}${extra}).`;
+      }
+    }
+
+    const clear = byId<HTMLButtonElement>("icd-clear");
+    if (clear) clear.disabled = count === 0;
+  }
+
+  private renderIcdFilter(inspection: WorkbookInspection) {
+    const summary = inspection.icd10;
+    const fieldset = byId<HTMLElement>("icd-filter");
+    const unavailable = byId<HTMLElement>("icd-unavailable");
+    const controls = byId<HTMLElement>("icd-controls");
+    const list = byId<HTMLElement>("icd-list");
+
+    if (!summary || !summary.available || summary.codes.length === 0) {
+      if (fieldset) fieldset.classList.remove("hidden");
+      if (controls) controls.classList.add("hidden");
+      if (list) {
+        list.replaceChildren();
+        list.classList.add("hidden");
+      }
+      this.icdCodes = [];
+      this.selectedCodes.clear();
+      this.updateIcdSelectionUi();
+
+      if (unavailable) {
+        unavailable.classList.remove("hidden");
+        unavailable.textContent =
+          summary?.reason ??
+          (summary && summary.available
+            ? "No ICD-10 codes were found in column C."
+            : "ICD-10 code filtering is not available for this workbook.");
+      }
+      return;
+    }
+
+    if (fieldset) fieldset.classList.remove("hidden");
+    if (controls) controls.classList.remove("hidden");
+    if (unavailable) unavailable.classList.add("hidden");
+
+    const known = new Set(summary.codes.map((item) => item.code));
+    for (const code of [...this.selectedCodes]) {
+      if (!known.has(code)) this.selectedCodes.delete(code);
+    }
+
+    this.icdCodes = summary.codes;
+    this.renderIcdList();
+    this.updateIcdSelectionUi();
+  }
+
+  private renderIcdList() {
+    const list = byId<HTMLElement>("icd-list");
+    if (!list) return;
+    list.replaceChildren();
+
+    if (this.icdCodes.length === 0) {
+      list.classList.add("hidden");
+      return;
+    }
+
+    for (const item of this.icdCodes) {
+      const option = document.createElement("label");
+      option.className = "icd-option";
+      option.dataset.code = item.code;
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.value = item.code;
+      checkbox.checked = this.selectedCodes.has(item.code);
+
+      const code = element("span", "icd-code", item.code);
+      const count = element(
+        "span",
+        "icd-count",
+        `${item.records.toLocaleString()} record${item.records === 1 ? "" : "s"}`,
+      );
+      option.append(checkbox, code, count);
+      list.append(option);
+    }
+
+    const empty = element("p", "icd-empty hidden", "No codes match the search.");
+    empty.id = "icd-empty";
+    list.append(empty);
+    list.classList.remove("hidden");
+    this.applyIcdSearch();
+  }
+
   private bindDialog() {
     const dialog = byId<HTMLDialogElement>("confirm-dialog");
     byId<HTMLButtonElement>("confirm-cancel")?.addEventListener("click", () => dialog?.close());
@@ -261,10 +456,14 @@ class JobPage {
         `${job.source_count} source workbook${job.source_count === 1 ? "" : "s"}`,
         `${inspection.formula_inventory.total.toLocaleString()} formulas`,
         `${inspection.formula_inventory.external_formula_cells} external formula cells`,
+        inspection.icd10.available
+          ? `${inspection.icd10.distinct_codes.toLocaleString()} ICD-10 codes`
+          : "ICD-10 filter unavailable",
       ].join(" · ");
     }
 
     this.renderSources(job);
+    this.renderIcdFilter(inspection);
 
     const range = dateRange(inspection);
     const stats = byId("summary-stats");
@@ -281,6 +480,12 @@ class JobPage {
       statCard("Report sheets", String(inspection.expected_sheets.length - inspection.input_sheets.length)),
       statCard("Formula cells", inspection.formula_inventory.total.toLocaleString()),
       statCard("External links", String(inspection.formula_inventory.external_link_count)),
+      statCard(
+        "ICD-10 codes",
+        inspection.icd10.available
+          ? inspection.icd10.distinct_codes.toLocaleString()
+          : "Unavailable",
+      ),
     );
 
     const sheetChecks = byId("sheet-checks");
@@ -313,6 +518,16 @@ class JobPage {
           cell(sheet.unique_dates.toLocaleString(), "num"),
           cell(formatDate(sheet.earliest_date)),
           cell(formatDate(sheet.latest_date)),
+          cell(
+            sheet.icd10_available
+              ? sheet.icd10_distinct_codes.toLocaleString()
+              : "—",
+            "num",
+          ),
+          cell(
+            sheet.icd10_available ? sheet.icd10_uncoded.toLocaleString() : "—",
+            "num",
+          ),
           cell(sheet.undated.toLocaleString(), "num"),
           cell(sheet.invalid_dates.toLocaleString(), "num"),
         ]),
@@ -386,7 +601,7 @@ class JobPage {
       setHidden(this.filterCard, false);
       setHidden(this.previewCard, true);
       const status = byId("filter-status");
-      if (status) status.textContent = "Change the dates to process another range.";
+      if (status) status.textContent = "Change the dates or ICD-10 codes to process another subset.";
     } else {
       setHidden(this.downloadCard, true);
       setHidden(this.filterCard, job.status === "failed" || job.status === "validation_failed" ? false : true);
@@ -437,7 +652,14 @@ class JobPage {
     const wrapper = element("div", "grid stats");
     wrapper.append(
       statCard("Included records", summary.totals.included.toLocaleString()),
-      statCard("Not selected", summary.totals.not_selected.toLocaleString()),
+      statCard(
+        "Outside date range",
+        summary.totals.not_selected.toLocaleString(),
+      ),
+      statCard(
+        "Excluded by ICD-10",
+        (summary.totals.code_excluded ?? 0).toLocaleString(),
+      ),
       statCard("Undated", summary.totals.undated.toLocaleString()),
       statCard(
         "Validation",
@@ -447,10 +669,16 @@ class JobPage {
 
     const details = element("div", "alert info");
     details.style.marginTop = "12px";
+    const codeNote =
+      summary.icd10_codes && summary.icd10_codes.length > 0
+        ? ` ICD-10 filter: ${summary.icd10_codes.length} selected code${
+            summary.icd10_codes.length === 1 ? "" : "s"
+          }.`
+        : " No ICD-10 code filter.";
     details.textContent =
       `Filtered output: ${summary.output.report_formula_rewrites.toLocaleString()} report references repaired, ` +
       `${summary.output.external_replacements} external references replaced, ` +
-      `${summary.output.injected_cells.toLocaleString()} recalculated values.`;
+      `${summary.output.injected_cells.toLocaleString()} recalculated values.${codeNote}`;
 
     const container = element("div");
     container.append(wrapper, details);
@@ -541,7 +769,7 @@ class JobPage {
     if (processButton) processButton.disabled = true;
     setHidden(this.previewCard, true);
     const status = byId("filter-status");
-    if (status) status.textContent = "Preview counts after changing the filter.";
+    if (status) status.textContent = "Preview counts after changing the dates or ICD-10 codes.";
   }
 
   private currentFilter(): PreviewRequest | null {
@@ -560,6 +788,7 @@ class JobPage {
     return {
       start_date: start,
       end_date: end,
+      icd10_codes: [...this.selectedCodes].sort(),
     };
   }
 
@@ -608,9 +837,15 @@ class JobPage {
 
     const summary = byId("preview-summary");
     if (summary) {
+      const codeLabel =
+        preview.code_filter_active && preview.selected_codes.length > 0
+          ? ` · ${preview.selected_codes.length} ICD-10 code${
+              preview.selected_codes.length === 1 ? "" : "s"
+            } selected`
+          : " · all ICD-10 codes";
       summary.textContent = `${formatDate(payload.start_date)} to ${formatDate(
         payload.end_date,
-      )}`;
+      )}${codeLabel}`;
     }
 
     const rows = byId("preview-rows");
@@ -622,6 +857,7 @@ class JobPage {
           cell(sheet.original.toLocaleString(), "num"),
           cell(sheet.included.toLocaleString(), "num"),
           cell(sheet.not_selected.toLocaleString(), "num"),
+          cell((sheet.code_excluded ?? 0).toLocaleString(), "num"),
           cell(sheet.undated.toLocaleString(), "num"),
           cell(sheet.invalid.toLocaleString(), "num"),
         ]),
@@ -637,6 +873,7 @@ class JobPage {
           cell(preview.totals.original.toLocaleString(), "num"),
           cell(preview.totals.included.toLocaleString(), "num"),
           cell(preview.totals.not_selected.toLocaleString(), "num"),
+          cell((preview.totals.code_excluded ?? 0).toLocaleString(), "num"),
           cell(preview.totals.undated.toLocaleString(), "num"),
           cell(preview.totals.invalid.toLocaleString(), "num"),
         ],
@@ -661,6 +898,37 @@ class JobPage {
       notices?.append(alertBox("All records have usable dates.", "success"));
     }
 
+    if (preview.code_filter_active) {
+      const codeExcluded = preview.totals.code_excluded ?? 0;
+      const uncoded = preview.totals.uncoded ?? 0;
+      if (codeExcluded > 0) {
+        const uncodedNote =
+          uncoded > 0 ? `, including ${uncoded} with no ICD-10 code` : "";
+        notices?.append(
+          alertBox(
+            `${codeExcluded} dated records were excluded by the ICD-10 filter${uncodedNote}.`,
+            "info",
+          ),
+        );
+      } else {
+        notices?.append(
+          alertBox(
+            "All dated records in range match the selected ICD-10 codes.",
+            "success",
+          ),
+        );
+      }
+    }
+
+    if (preview.totals.included === 0) {
+      notices?.append(
+        alertBox(
+          "No records match the current filters. Processing will produce an empty filtered workbook.",
+          "warning",
+        ),
+      );
+    }
+
     const processButton = byId<HTMLButtonElement>("process-button");
     if (processButton) processButton.disabled = false;
   }
@@ -672,10 +940,23 @@ class JobPage {
     const summary = byId("confirm-summary");
     clear(summary);
     if (summary && this.preview) {
+      const selected = this.preview.selected_codes;
+      const shown = selected.slice(0, 6).join(", ");
+      const extra =
+        selected.length > 6 ? `, +${selected.length - 6} more` : "";
+      const codeText =
+        selected.length === 0
+          ? "All codes"
+          : `${selected.length} selected: ${shown}${extra}`;
       const entries: Array<[string, string]> = [
         ["Dates", `${formatDate(this.previewRequest.start_date)} – ${formatDate(this.previewRequest.end_date)}`],
+        ["ICD-10 codes", codeText],
         ["Included records", this.preview.totals.included.toLocaleString()],
-        ["Not selected", this.preview.totals.not_selected.toLocaleString()],
+        ["Outside date range", this.preview.totals.not_selected.toLocaleString()],
+        [
+          "Excluded by ICD-10",
+          (this.preview.totals.code_excluded ?? 0).toLocaleString(),
+        ],
         ["Undated omitted", this.preview.totals.undated.toLocaleString()],
       ];
       for (const [label, value] of entries) {

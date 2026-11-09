@@ -18,6 +18,7 @@ from app.workbook.schema import EXPECTED_SHEETS, REPORT_SHEETS
 from app.workbook.split_plan import SheetSplitPlan, SplitPlan
 from app.workbook.splitter import SheetBuildResult
 from app.workbook.validator import (
+    _code_filter_consistency,
     _fingerprint,
     _full_range_identity,
     _included_totals,
@@ -162,6 +163,105 @@ def test_partition_rejects_overlapping_undated_rows() -> None:
         ],
     )
     assert _partition(plan).status == ValidationCheckStatus.FAIL
+
+
+def test_partition_allows_code_excluded_and_uncoded_rows() -> None:
+    plan = SplitPlan(
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 1),
+        selected_codes=("A09.9",),
+        sheets=[
+            SheetSplitPlan(
+                sheet="REGULAR '21",
+                original_rows=[4, 5, 6, 7],
+                included_rows=[4],
+                not_selected_rows=[],
+                code_excluded_rows=[5, 6],
+                uncoded_rows=[6],
+                undated_rows=[7],
+                invalid_rows=[],
+            )
+        ],
+    )
+    assert _partition(plan).status == ValidationCheckStatus.PASS
+
+
+def test_partition_rejects_uncoded_outside_code_excluded() -> None:
+    plan = SplitPlan(
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 1),
+        selected_codes=("A09.9",),
+        sheets=[
+            SheetSplitPlan(
+                sheet="REGULAR '21",
+                original_rows=[4, 5],
+                included_rows=[4],
+                code_excluded_rows=[],
+                uncoded_rows=[5],
+            )
+        ],
+    )
+    assert _partition(plan).status == ValidationCheckStatus.FAIL
+
+
+def _code_build() -> SheetBuildResult:
+    return SheetBuildResult(
+        sheet="REGULAR '21",
+        selected_rows=[4],
+        data_start_row=4,
+        data_end_row=4,
+        grand_total_row=5,
+        helper_row=6,
+        reference_row=7,
+        cleared_cells=0,
+        dynamic_reference_cells=0,
+        intentional_zero_cells=0,
+        preserved_static_cells=0,
+    )
+
+
+def test_code_filter_consistency_passes_when_included_rows_match() -> None:
+    output = Workbook()
+    worksheet = output.active
+    worksheet.title = "REGULAR '21"
+    worksheet["C4"] = "A09.9/ J18.92"
+
+    plan = SplitPlan(
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 1),
+        selected_codes=("J18.92",),
+    )
+    check = _code_filter_consistency(output, plan, [_code_build()])
+    assert check.status == ValidationCheckStatus.PASS
+
+
+def test_code_filter_consistency_fails_for_wrong_code() -> None:
+    output = Workbook()
+    worksheet = output.active
+    worksheet.title = "REGULAR '21"
+    worksheet["C4"] = "J18.92"
+
+    plan = SplitPlan(
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 1),
+        selected_codes=("A09.9",),
+    )
+    check = _code_filter_consistency(output, plan, [_code_build()])
+    assert check.status == ValidationCheckStatus.FAIL
+
+
+def test_code_filter_consistency_skips_without_code_filter() -> None:
+    output = Workbook()
+    worksheet = output.active
+    worksheet.title = "REGULAR '21"
+    worksheet["C4"] = "J18.92"
+
+    plan = SplitPlan(
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 1),
+    )
+    check = _code_filter_consistency(output, plan, [_code_build()])
+    assert check.status == ValidationCheckStatus.PASS
 
 
 def _reference_check(workbook: Workbook, intentional_zero_cells: list[str]):

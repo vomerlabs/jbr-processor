@@ -9,6 +9,7 @@ import pytest
 
 from app.core.security import sha256_file
 from app.workbook.external_links import count_external_link_parts
+from app.workbook.icd10 import parse_codes
 from app.workbook.io import load_workbook_safe
 from app.workbook.row_rebuilder import translate_row_formula
 from app.workbook.schema import EXPECTED_SHEETS
@@ -141,3 +142,46 @@ def test_build_filtered_workbook_one_day(
             workbook.close()
     finally:
         source_workbook.close()
+
+
+def test_build_filtered_workbook_with_icd10_code_filter(
+    reference_workbook_path: Path,
+    reference_inspection,
+    tmp_path: Path,
+) -> None:
+    source_workbook = load_workbook_safe(reference_workbook_path, data_only=False)
+    try:
+        plan = build_split_plan(
+            source_workbook,
+            reference_inspection,
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 9, 30),
+            selected_codes=["A09.9"],
+        )
+    finally:
+        source_workbook.close()
+
+    assert plan.included_total == 100
+    result = build_filtered_workbook(
+        reference_workbook_path,
+        reference_inspection,
+        plan,
+        tmp_path / "outputs",
+    )
+
+    output = load_workbook_safe(result.path, data_only=False)
+    try:
+        for build in result.sheets:
+            sheet_plan = plan.sheet(build.sheet)
+            assert build.selected_rows == sheet_plan.included_rows
+            worksheet = output[build.sheet]
+            for offset in range(len(build.selected_rows)):
+                output_row = build.data_start_row + offset
+                codes = set(
+                    parse_codes(
+                        worksheet.cell(row=output_row, column=3).value
+                    )
+                )
+                assert "A09.9" in codes
+    finally:
+        output.close()

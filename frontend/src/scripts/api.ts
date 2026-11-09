@@ -37,6 +37,27 @@ export interface InputSheetSummary {
   undated: number;
   invalid_dates: number;
   total_range_mismatches: number;
+  icd10_available: boolean;
+  icd10_header_row: number | null;
+  icd10_coded: number;
+  icd10_uncoded: number;
+  icd10_distinct_codes: number;
+}
+
+export interface Icd10CodeCount {
+  code: string;
+  records: number;
+}
+
+export interface Icd10Summary {
+  available: boolean;
+  reason: string | null;
+  column: string;
+  header: string;
+  distinct_codes: number;
+  coded_records: number;
+  uncoded_records: number;
+  codes: Icd10CodeCount[];
 }
 
 export interface ReferenceRowSummary {
@@ -73,6 +94,7 @@ export interface WorkbookInspection {
   formula_inventory: FormulaInventorySummary;
   external_references: ExternalReference[];
   reference_rows: ReferenceRowSummary[];
+  icd10: Icd10Summary;
   warnings: string[];
 }
 
@@ -93,6 +115,8 @@ export interface ProcessTotals {
   original: number;
   included: number;
   not_selected: number;
+  code_excluded: number;
+  uncoded: number;
   undated: number;
   invalid: number;
 }
@@ -102,6 +126,8 @@ export interface ProcessSheetSummary {
   original: number;
   included: number;
   not_selected: number;
+  code_excluded: number;
+  uncoded: number;
   undated: number;
   invalid: number;
 }
@@ -116,6 +142,7 @@ export interface ProcessOutputStats {
 export interface ProcessSummary {
   start_date: string;
   end_date: string;
+  icd10_codes: string[];
   validation_status: string;
   totals: ProcessTotals;
   sheets: ProcessSheetSummary[];
@@ -170,6 +197,7 @@ export interface UploadResponse {
 export interface PreviewRequest {
   start_date: string;
   end_date: string;
+  icd10_codes?: string[] | null;
 }
 
 export interface PreviewSheet {
@@ -177,6 +205,8 @@ export interface PreviewSheet {
   original: number;
   included: number;
   not_selected: number;
+  code_excluded: number;
+  uncoded: number;
   undated: number;
   invalid: number;
 }
@@ -184,6 +214,8 @@ export interface PreviewSheet {
 export interface PreviewResponse {
   start_date: string;
   end_date: string;
+  code_filter_active: boolean;
+  selected_codes: string[];
   sheets: PreviewSheet[];
   totals: ProcessTotals;
 }

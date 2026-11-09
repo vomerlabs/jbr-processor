@@ -10,6 +10,7 @@ import openpyxl
 import pytest
 
 from app.core.security import sha256_file
+from app.workbook.icd10 import parse_codes
 
 XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -67,6 +68,8 @@ def test_process_endpoint_one_day(
         "original": 1_188,
         "included": 47,
         "not_selected": 1_141,
+        "code_excluded": 0,
+        "uncoded": 0,
         "undated": 0,
         "invalid": 0,
     }
@@ -134,6 +137,69 @@ def test_process_endpoint_one_day(
 
     response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
     assert response.status_code == 200
+
+
+@pytest.mark.skipif(
+    shutil.which("soffice") is None,
+    reason="LibreOffice is not installed",
+)
+def test_process_endpoint_with_icd10_filter(
+    client,
+    reference_workbook_path: Path,
+    tmp_path: Path,
+) -> None:
+    with reference_workbook_path.open("rb") as handle:
+        response = client.post(
+            "/api/v1/workbooks",
+            files={"file": ("workbook.xlsx", handle, XLSX_CONTENT_TYPE)},
+        )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+
+    payload = {
+        "start_date": "2026-09-01",
+        "end_date": "2026-09-30",
+        "icd10_codes": ["A09.9"],
+    }
+    response = client.post(f"/api/v1/jobs/{job_id}/process", json=payload)
+    assert response.status_code == 202, response.text
+
+    deadline = time.time() + 240
+    status = None
+    while time.time() < deadline:
+        status = client.get(f"/api/v1/jobs/{job_id}/status").json()
+        if status["status"] in {"completed", "validation_failed", "failed"}:
+            break
+        time.sleep(1)
+
+    assert status is not None
+    assert status["status"] == "completed", status
+    assert status["validation"]["status"] == "pass"
+    summary = status["process_summary"]
+    assert summary["icd10_codes"] == ["A09.9"]
+    assert summary["totals"] == {
+        "original": 1_188,
+        "included": 100,
+        "not_selected": 0,
+        "code_excluded": 1_088,
+        "uncoded": 0,
+        "undated": 0,
+        "invalid": 0,
+    }
+
+    response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
+    assert response.status_code == 200, response.text
+    downloaded = tmp_path / "included.xlsx"
+    downloaded.write_bytes(response.content)
+    workbook = openpyxl.load_workbook(downloaded, data_only=False)
+    try:
+        for sheet in summary["sheets"]:
+            worksheet = workbook[sheet["name"]]
+            for offset in range(sheet["included"]):
+                value = worksheet.cell(row=4 + offset, column=3).value
+                assert "A09.9" in set(parse_codes(value))
+    finally:
+        workbook.close()
 
 
 @pytest.mark.skipif(
