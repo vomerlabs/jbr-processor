@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -25,10 +25,24 @@ class JobStatus(StrEnum):
     EXPIRED = "expired"
 
 
+class SourceFileSummary(BaseModel):
+    position: int
+    filename: str
+    size_bytes: int
+    records: int
+    earliest_date: date | None = None
+    latest_date: date | None = None
+    undated: int = 0
+    invalid_dates: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
 class UploadResponse(BaseModel):
     job_id: str
     status: JobStatus
     filename: str
+    filenames: list[str] = Field(default_factory=list)
+    source_count: int = 1
 
 
 class JobResponse(BaseModel):
@@ -37,6 +51,8 @@ class JobResponse(BaseModel):
     filename: str
     created_at: datetime
     expires_at: datetime
+    sources: list[SourceFileSummary] = Field(default_factory=list)
+    source_count: int = 1
     inspection: WorkbookInspection | None = None
     warnings: list[str] = Field(default_factory=list)
     error: str | None = None

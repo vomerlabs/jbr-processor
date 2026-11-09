@@ -5,20 +5,13 @@
 <section class="card hidden" id="filter-card">
   <h2>Filter records</h2>
   <p class="lead">
-    Start and end dates are inclusive. Every dated record is assigned to exactly
-    one output workbook.
+    Start and end dates are inclusive. Only matching records are kept in the
+    filtered workbook. Records without a usable DATE TRANSMITTED are omitted
+    automatically. Reprocess with different dates to extract another range.
   </p>
 
   <form id="filter-form" novalidate>
-    <div class="grid three">
-      <div class="field">
-        <label for="filter-mode">Filter mode</label>
-        <select id="filter-mode">
-          <option value="include_range">Include date range</option>
-          <option value="exclude_range">Exclude date range</option>
-        </select>
-      </div>
-
+    <div class="grid two">
       <div class="field">
         <label for="start-date">Start date</label>
         <input id="start-date" type="date" required />
@@ -30,26 +23,17 @@
       </div>
     </div>
 
-    <div class="field hidden" id="undated-policy-field" style="margin-top:14px">
-      <label for="undated-policy">Undated or invalid records</label>
-      <select id="undated-policy">
-        <option value="require_review">Require review</option>
-        <option value="included">Keep in included workbook</option>
-        <option value="excluded">Keep in excluded workbook</option>
-        <option value="stop">Stop until corrected</option>
-      </select>
-      <p class="hint">
-        Review mode leaves undated rows unassigned until you choose a
-        disposition.
-      </p>
-    </div>
+    <p class="hint">
+      Filtered rows are sorted by DATE TRANSMITTED ascending; the NO column is
+      renumbered.
+    </p>
 
     <div class="actions">
       <button type="submit" class="secondary" id="preview-button">
         Preview counts
       </button>
       <button type="button" class="primary" id="process-button" disabled>
-        Process workbooks
+        Process filtered workbook
       </button>
       <span class="hint" id="filter-status"></span>
     </div>

@@ -79,8 +79,9 @@ total row.
 
 ## Report-reference row
 
-`grand_total + 2` is the only input-sheet row read by the report sheets. It
-contains three kinds of cells:
+`grand_total + 2` is the normal input-sheet row read by the report sheets. The
+padded variant also has at least one report formula that reads the grand-total
+row directly. The reference row contains three kinds of cells:
 
 1. **Formula cells** such as `L241 = L239`.
 2. **Static copies** of the total row, for example `AE241` equals `AE239`
@@ -106,7 +107,7 @@ The 0.011 tolerance is required because snapshots are rounded to two decimals
 (for example `BB241 = 23207.93` versus total `23207.925`).
 
 This rule is an identity when the full date range is processed, and makes the
-reports respond to filtering for every non-excluded metric.
+reports respond to filtering for every metric that is not intentionally zero.
 
 ## Report references
 
@@ -126,19 +127,21 @@ references an input data row or a range.
 
 ### Rewrite strategy
 
-- Build an old-to-new reference-row mapping per input sheet after row
-  rebuilding.
+- Build an old-to-new mapping per input sheet after row rebuilding. It maps
+  both the old reference row and the old grand-total row.
 - Rewrite only references whose sheet is an input sheet and whose row equals
-  the old reference row.
+  one of those mapped rows.
 - Never perform a global row-number string replacement.
 - Recalculate and compare the full-range output against the original cached
   values before enabling downloads.
 
 ## External references
 
-The 12 `NBB SUM` and one `CONSO SUM` external formulas are documented in
-`EXTERNAL_REFERENCE_MAPPING.md`. They are replaced before LibreOffice
-recalculation so the calculation engine never sees an external workbook link.
+The 12 `NBB SUM` and one `CONSO SUM` external formulas in the compact template
+are documented in `EXTERNAL_REFERENCE_MAPPING.md`. Replacement is conditional:
+only cells that actually contain external formulas are changed. The padded
+variant has no external NBB cells, and its CONSO target is the shifted
+`TOTAL PACKAGE` row. All replacements happen before LibreOffice recalculation.
 
 ## Validation
 
@@ -147,5 +150,6 @@ recalculation so the calculation engine never sees an external workbook link.
 - Total ranges must start at row 4 and end at the output's last record row.
 - Helper formulas must reference the output's total row.
 - Reference-row dynamic cells must reference the output's total row.
-- Report formulas must reference the output's reference row.
+- Report formulas must reference the output's reference row or grand-total
+  row.
 - Full-range output values must match the original cached report values.

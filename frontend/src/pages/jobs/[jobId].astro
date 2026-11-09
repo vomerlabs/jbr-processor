@@ -16,7 +16,8 @@ const jobId = Astro.params.jobId ?? "";
       <h1>Process workbook</h1>
       <p>
         Review the inspection, choose a transmission-date filter, confirm the
-        counts, and download the validated outputs.{" "}
+        counts, and download the validated filtered workbook. Records without a
+        usable date are omitted automatically.{" "}
         <a href="/">Upload another workbook</a>
       </p>
     </section>
@@ -34,9 +35,10 @@ const jobId = Astro.params.jobId ?? "";
       <div class="dialog-body">
         <h2>Confirm processing</h2>
         <p class="muted small">
-          Both workbooks will be built from independent copies of the original.
-          Processing may take up to a couple of minutes.
+          The filtered workbook will be built from an independent copy of the
+          combined source. Processing may take up to a couple of minutes.
         </p>
+        <p class="muted small" id="confirm-source-note"></p>
         <dl class="summary-list" id="confirm-summary"></dl>
         <div class="dialog-actions">
           <button type="button" class="ghost" id="confirm-cancel">

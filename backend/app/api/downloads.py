@@ -14,7 +14,7 @@ from app.schemas.job import JobStatus
 router = APIRouter(prefix="/jobs", tags=["downloads"])
 
 
-def _download(request: Request, job_id: str, kind: str) -> FileResponse:
+def _download(request: Request, job_id: str) -> FileResponse:
     store = request.app.state.job_store
     settings = request.app.state.settings
     job = store.get(job_id)
@@ -28,7 +28,7 @@ def _download(request: Request, job_id: str, kind: str) -> FileResponse:
             "Downloads are available only after output validation passes."
         )
 
-    path = job.included_path if kind == "included" else job.excluded_path
+    path = job.included_path
     if path is None or not path.exists():
         raise ProcessingError("The requested output is not available.")
 
@@ -41,8 +41,10 @@ def _download(request: Request, job_id: str, kind: str) -> FileResponse:
         stem = stem[:-5]
     start = job.start_date or "start"
     end = job.end_date or "end"
+    if job.source_count > 1:
+        stem = f"{stem}_combined_{job.source_count}_workbooks"
     filename = sanitize_filename(
-        f"{stem}_{kind}_{start}_{end}.xlsx", settings.max_filename_length
+        f"{stem}_filtered_{start}_{end}.xlsx", settings.max_filename_length
     )
 
     return FileResponse(
@@ -54,9 +56,4 @@ def _download(request: Request, job_id: str, kind: str) -> FileResponse:
 
 @router.get("/{job_id}/downloads/included", response_class=FileResponse)
 def download_included(job_id: str, request: Request) -> FileResponse:
-    return _download(request, job_id, "included")
-
-
-@router.get("/{job_id}/downloads/excluded", response_class=FileResponse)
-def download_excluded(job_id: str, request: Request) -> FileResponse:
-    return _download(request, job_id, "excluded")
+    return _download(request, job_id)

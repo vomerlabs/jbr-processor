@@ -125,13 +125,6 @@ function dateRange(inspection: WorkbookInspection): { earliest: string; latest: 
   return { earliest: sorted[0], latest: sorted[sorted.length - 1] };
 }
 
-function undatedCount(inspection: WorkbookInspection): number {
-  return inspection.input_sheets.reduce(
-    (sum, sheet) => sum + sheet.undated + sheet.invalid_dates,
-    0,
-  );
-}
-
 class JobPage {
   private readonly jobId: string;
   private job: JobResponse | null = null;
@@ -185,7 +178,7 @@ class JobPage {
       this.renderInspection(job);
       this.renderStatus(job);
 
-      if (["ready", "failed", "validation_failed"].includes(job.status)) {
+      if (["ready", "completed", "failed", "validation_failed"].includes(job.status)) {
         setHidden(this.filterCard, false);
       } else {
         setHidden(this.filterCard, true);
@@ -218,7 +211,7 @@ class JobPage {
       void this.requestPreview();
     });
 
-    for (const id of ["filter-mode", "start-date", "end-date", "undated-policy"]) {
+    for (const id of ["start-date", "end-date"]) {
       byId<HTMLElement>(id)?.addEventListener("change", () => this.invalidatePreview());
     }
 
@@ -253,17 +246,25 @@ class JobPage {
 
     setHidden(this.summaryCard, false);
     const filename = byId("summary-filename");
-    if (filename) filename.textContent = job.filename;
+    if (filename) {
+      filename.textContent =
+        job.source_count > 1
+          ? `${job.filename} + ${job.source_count - 1} more`
+          : job.filename;
+    }
 
     const meta = byId("summary-meta");
     if (meta) {
       meta.textContent = [
         `Uploaded ${formatDateTime(job.created_at)}`,
         `Expires ${formatDateTime(job.expires_at)}`,
+        `${job.source_count} source workbook${job.source_count === 1 ? "" : "s"}`,
         `${inspection.formula_inventory.total.toLocaleString()} formulas`,
         `${inspection.formula_inventory.external_formula_cells} external formula cells`,
       ].join(" · ");
     }
+
+    this.renderSources(job);
 
     const range = dateRange(inspection);
     const stats = byId("summary-stats");
@@ -320,15 +321,14 @@ class JobPage {
 
     const warnings = byId("summary-warnings");
     clear(warnings);
-    if (inspection.warnings.length === 0) {
+    const allWarnings = [...inspection.warnings];
+    for (const warning of job.warnings) {
+      if (!allWarnings.includes(warning)) allWarnings.push(warning);
+    }
+    if (allWarnings.length === 0) {
       warnings?.append(alertBox("No structural warnings were detected.", "success"));
     } else {
-      for (const warning of inspection.warnings) {
-        warnings?.append(alertBox(warning, "warning"));
-      }
-    }
-    for (const warning of job.warnings) {
-      if (!inspection.warnings.includes(warning)) {
+      for (const warning of allWarnings) {
         warnings?.append(alertBox(warning, "warning"));
       }
     }
@@ -345,8 +345,32 @@ class JobPage {
       end.min = range.earliest;
       end.max = range.latest;
     }
+  }
 
-    setHidden(byId("undated-policy-field"), undatedCount(inspection) === 0);
+  private renderSources(job: JobResponse) {
+    const section = byId("source-workbooks");
+    const list = byId("source-list");
+    if (!section || !list) return;
+
+    setHidden(section, job.source_count <= 1);
+    clear(list);
+    for (const source of job.sources) {
+      const name = cell(source.filename);
+      if (source.position === 1) {
+        name.append(" ", element("span", "badge info", "Template"));
+      }
+      list.append(
+        row([
+          cell(source.position, "num"),
+          name,
+          cell(source.records.toLocaleString(), "num"),
+          cell(formatDate(source.earliest_date)),
+          cell(formatDate(source.latest_date)),
+          cell(source.undated.toLocaleString(), "num"),
+          cell(source.invalid_dates.toLocaleString(), "num"),
+        ]),
+      );
+    }
   }
 
   private renderResults(job: StatusLike) {
@@ -359,8 +383,10 @@ class JobPage {
 
     if (job.status === "completed") {
       this.renderDownloads(job);
-      setHidden(this.filterCard, true);
+      setHidden(this.filterCard, false);
       setHidden(this.previewCard, true);
+      const status = byId("filter-status");
+      if (status) status.textContent = "Change the dates to process another range.";
     } else {
       setHidden(this.downloadCard, true);
       setHidden(this.filterCard, job.status === "failed" || job.status === "validation_failed" ? false : true);
@@ -378,11 +404,11 @@ class JobPage {
     const message = byId("processing-message");
     if (message) {
       const messages: Partial<Record<JobStatus, string>> = {
-        processing: "Building workbooks, repairing report formulas, and recalculating with LibreOffice.",
-        recalculating: "LibreOffice is recalculating both workbooks.",
+        processing: "Building the filtered workbook, repairing report formulas, and recalculating with LibreOffice.",
+        recalculating: "LibreOffice is recalculating the filtered workbook.",
         validating: "Validating structure, records, formulas, numbers, and report layout.",
-        completed: "Validation passed. Downloads are ready.",
-        validation_failed: "Validation failed. Downloads are blocked.",
+        completed: "Validation passed. The download is ready.",
+        validation_failed: "Validation failed. The download is blocked.",
         failed: "Processing failed. Review the message below and try again.",
         rejected: "The workbook was rejected. Upload a valid workbook to continue.",
       };
@@ -411,7 +437,7 @@ class JobPage {
     const wrapper = element("div", "grid stats");
     wrapper.append(
       statCard("Included records", summary.totals.included.toLocaleString()),
-      statCard("Excluded records", summary.totals.excluded.toLocaleString()),
+      statCard("Not selected", summary.totals.not_selected.toLocaleString()),
       statCard("Undated", summary.totals.undated.toLocaleString()),
       statCard(
         "Validation",
@@ -422,12 +448,9 @@ class JobPage {
     const details = element("div", "alert info");
     details.style.marginTop = "12px";
     details.textContent =
-      `Included output: ${summary.included.report_formula_rewrites.toLocaleString()} report references repaired, ` +
-      `${summary.included.external_replacements} external references replaced, ` +
-      `${summary.included.injected_cells.toLocaleString()} recalculated values. ` +
-      `Excluded output: ${summary.excluded.report_formula_rewrites.toLocaleString()} report references repaired, ` +
-      `${summary.excluded.external_replacements} external references replaced, ` +
-      `${summary.excluded.injected_cells.toLocaleString()} recalculated values.`;
+      `Filtered output: ${summary.output.report_formula_rewrites.toLocaleString()} report references repaired, ` +
+      `${summary.output.external_replacements} external references replaced, ` +
+      `${summary.output.injected_cells.toLocaleString()} recalculated values.`;
 
     const container = element("div");
     container.append(wrapper, details);
@@ -503,9 +526,7 @@ class JobPage {
     if (!allowed) return;
 
     const included = byId<HTMLAnchorElement>("download-included");
-    const excluded = byId<HTMLAnchorElement>("download-excluded");
-    if (included) included.href = downloadUrl(this.jobId, "included");
-    if (excluded) excluded.href = downloadUrl(this.jobId, "excluded");
+    if (included) included.href = downloadUrl(this.jobId);
 
     const note = byId("download-note");
     if (note && this.job) {
@@ -524,18 +545,10 @@ class JobPage {
   }
 
   private currentFilter(): PreviewRequest | null {
-    const mode = byId<HTMLSelectElement>("filter-mode")?.value as
-      | "include_range"
-      | "exclude_range";
     const start = byId<HTMLInputElement>("start-date")?.value ?? "";
     const end = byId<HTMLInputElement>("end-date")?.value ?? "";
-    const policy = byId<HTMLSelectElement>("undated-policy")?.value as
-      | "require_review"
-      | "included"
-      | "excluded"
-      | "stop";
 
-    if (!mode || !start || !end) {
+    if (!start || !end) {
       this.showPreviewError("Choose a start date and an end date.");
       return null;
     }
@@ -545,10 +558,8 @@ class JobPage {
     }
 
     return {
-      mode,
       start_date: start,
       end_date: end,
-      undated_policy: policy ?? "require_review",
     };
   }
 
@@ -597,11 +608,9 @@ class JobPage {
 
     const summary = byId("preview-summary");
     if (summary) {
-      const mode =
-        payload.mode === "include_range" ? "Include date range" : "Exclude date range";
-      summary.textContent =
-        `${mode} · ${formatDate(payload.start_date)} to ${formatDate(payload.end_date)} · ` +
-        `Undated policy: ${humanize(payload.undated_policy)}`;
+      summary.textContent = `${formatDate(payload.start_date)} to ${formatDate(
+        payload.end_date,
+      )}`;
     }
 
     const rows = byId("preview-rows");
@@ -612,7 +621,7 @@ class JobPage {
           cell(sheet.name),
           cell(sheet.original.toLocaleString(), "num"),
           cell(sheet.included.toLocaleString(), "num"),
-          cell(sheet.excluded.toLocaleString(), "num"),
+          cell(sheet.not_selected.toLocaleString(), "num"),
           cell(sheet.undated.toLocaleString(), "num"),
           cell(sheet.invalid.toLocaleString(), "num"),
         ]),
@@ -627,7 +636,7 @@ class JobPage {
           cell("Total"),
           cell(preview.totals.original.toLocaleString(), "num"),
           cell(preview.totals.included.toLocaleString(), "num"),
-          cell(preview.totals.excluded.toLocaleString(), "num"),
+          cell(preview.totals.not_selected.toLocaleString(), "num"),
           cell(preview.totals.undated.toLocaleString(), "num"),
           cell(preview.totals.invalid.toLocaleString(), "num"),
         ],
@@ -637,60 +646,55 @@ class JobPage {
 
     const notices = byId("preview-notices");
     clear(notices);
-    if (preview.requires_review) {
-      const invalidNote =
-        preview.totals.invalid > 0
-          ? ` ${preview.totals.invalid} of them have invalid dates.`
-          : "";
-      notices?.append(
-        alertBox(
-          `${preview.totals.undated} undated or invalid records require a disposition.${invalidNote} Choose a policy other than Review before processing.`,
-          "warning",
-        ),
-      );
-    } else if (preview.totals.undated > 0) {
+    if (preview.totals.undated > 0) {
       const invalidNote =
         preview.totals.invalid > 0
           ? ` (${preview.totals.invalid} invalid dates)`
           : "";
       notices?.append(
         alertBox(
-          `${preview.totals.undated} undated or invalid records were assigned according to the selected policy${invalidNote}.`,
+          `${preview.totals.undated} undated or invalid records were omitted from the filtered workbook${invalidNote}.`,
           "info",
         ),
       );
     } else {
-      notices?.append(alertBox("All records are dated and assigned.", "success"));
+      notices?.append(alertBox("All records have usable dates.", "success"));
     }
 
     const processButton = byId<HTMLButtonElement>("process-button");
-    if (processButton) processButton.disabled = preview.requires_review;
+    if (processButton) processButton.disabled = false;
   }
 
   private openConfirmation() {
     if (!this.preview || !this.previewRequest) return;
-    if (this.preview.requires_review) return;
 
     const dialog = byId<HTMLDialogElement>("confirm-dialog");
     const summary = byId("confirm-summary");
     clear(summary);
     if (summary && this.preview) {
       const entries: Array<[string, string]> = [
-        ["Filter", this.previewRequest.mode === "include_range" ? "Include date range" : "Exclude date range"],
         ["Dates", `${formatDate(this.previewRequest.start_date)} – ${formatDate(this.previewRequest.end_date)}`],
-        ["Undated policy", humanize(this.previewRequest.undated_policy)],
         ["Included records", this.preview.totals.included.toLocaleString()],
-        ["Excluded records", this.preview.totals.excluded.toLocaleString()],
-        ["Undated", this.preview.totals.undated.toLocaleString()],
+        ["Not selected", this.preview.totals.not_selected.toLocaleString()],
+        ["Undated omitted", this.preview.totals.undated.toLocaleString()],
       ];
       for (const [label, value] of entries) {
         summary.append(element("dt", undefined, label), element("dd", undefined, value));
       }
     }
 
+    const sourceNote = byId("confirm-source-note");
+    if (sourceNote) {
+      sourceNote.textContent = this.job
+        ? this.job.source_count > 1
+          ? `${this.job.source_count} workbooks will be merged in upload order before filtering.`
+          : "The filtered workbook will be built from the uploaded workbook."
+        : "";
+    }
+
     if (dialog && typeof dialog.showModal === "function") {
       dialog.showModal();
-    } else if (window.confirm("Process both workbooks now?")) {
+    } else if (window.confirm("Process the filtered workbook now?")) {
       void this.startProcessing();
     }
   }
@@ -702,6 +706,10 @@ class JobPage {
     if (processButton) processButton.disabled = true;
 
     setHidden(this.processingCard, false);
+    setHidden(this.filterCard, true);
+    setHidden(this.previewCard, true);
+    setHidden(this.downloadCard, true);
+    setHidden(this.validationCard, true);
     const message = byId("processing-message");
     if (message) message.textContent = "Starting processing…";
     setBadge(byId("processing-status"), "Processing", "info");
@@ -721,6 +729,7 @@ class JobPage {
       errorBox?.append(alertBox(message, "error"));
       setBadge(byId("processing-status"), "Failed", "danger");
       setHidden(byId("processing-progress"), true);
+      setHidden(this.filterCard, false);
       if (processButton) processButton.disabled = false;
     }
   }

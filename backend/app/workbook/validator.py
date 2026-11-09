@@ -19,8 +19,6 @@ from app.schemas.validation import (
     ValidationStatus,
 )
 from app.schemas.workbook import WorkbookInspection
-from app.workbook.additive import additive_report_cells
-from app.workbook.classifier import UndatedPolicy
 from app.workbook.formula_inventory import cell_row, extract_references
 from app.workbook.formula_rewriter import (
     find_external_formulas,
@@ -34,14 +32,19 @@ from app.workbook.schema import (
     EXPECTED_SHEETS,
     GRAND_TOTAL_LABEL,
     INPUT_SHEETS,
+    NO_COLUMN,
     REPORT_SHEETS,
     normalize_label,
 )
-from app.workbook.split_plan import SplitPlan
-from app.workbook.splitter import SheetBuildResult, SplitBuildResult
+from app.workbook.sources import SourceWorkbook
+from app.workbook.split_plan import SplitPlan, row_has_record
+from app.workbook.splitter import OutputBuildResult, SheetBuildResult
 
 SUM_RANGE_RE = re.compile(
     r"=SUM\(\s*([A-Za-z]+)(\d+)\s*:\s*([A-Za-z]+)(\d+)\s*\)", re.IGNORECASE
+)
+SUM_TOTAL_RE = re.compile(
+    r"^=SUM\(\s*([A-Za-z]+)(\d+)\s*:\s*([A-Za-z]+)(\d+)\s*\)$", re.IGNORECASE
 )
 ERROR_VALUES = {"#REF!", "#VALUE!", "#NAME?", "#DIV/0!", "#N/A", "#NUM!", "#NULL!"}
 NUMERIC_TOLERANCE = 0.1
@@ -82,6 +85,8 @@ def _normalise(value: object) -> str:
 def _fingerprint(worksheet: Worksheet, row: int, cells_by_row: dict) -> str:
     parts: list[str] = []
     for cell in cells_by_row.get(row, []):
+        if cell.column == NO_COLUMN:
+            continue
         value = cell.value
         if isinstance(value, str) and value.startswith("="):
             continue
@@ -150,8 +155,6 @@ def _input_structure(
     workbook: Workbook,
     inspection: WorkbookInspection,
     build_sheets: list[SheetBuildResult],
-    *,
-    kind: str,
 ) -> ValidationCheck:
     problems: list[str] = []
     summaries = {summary.name: summary for summary in inspection.input_sheets}
@@ -191,11 +194,11 @@ def _input_structure(
             problems.append(f"{sheet_name}: grand total label missing")
 
     return _check(
-        f"input_structure_{kind}",
+        "input_structure",
         not problems,
-        f"The {kind} workbook input regions and summary blocks are correct."
+        "The filtered workbook input regions and summary blocks are correct."
         if not problems
-        else f"The {kind} workbook input structure is invalid.",
+        else "The filtered workbook input structure is invalid.",
         details={"problems": problems[:10]} if problems else None,
     )
 
@@ -203,8 +206,6 @@ def _input_structure(
 def _total_formulas(
     workbook: Workbook,
     build_sheets: list[SheetBuildResult],
-    *,
-    kind: str,
 ) -> ValidationCheck:
     problems: list[str] = []
     checked = 0
@@ -233,11 +234,11 @@ def _total_formulas(
                 break
 
     return _check(
-        f"total_formulas_{kind}",
+        "total_formulas",
         not problems,
-        f"The {kind} workbook total formulas use the new record boundary."
+        "The filtered workbook total formulas use the new record boundary."
         if not problems
-        else f"The {kind} workbook total formulas are invalid.",
+        else "The filtered workbook total formulas are invalid.",
         details={"checked": checked, "problems": problems[:10]}
         if problems
         else {"checked": checked},
@@ -248,11 +249,10 @@ def _reference_rows(
     workbook: Workbook,
     inspection: WorkbookInspection,
     build_sheets: list[SheetBuildResult],
-    *,
-    kind: str,
 ) -> ValidationCheck:
     problems: list[str] = []
     summaries = {summary.name: summary for summary in inspection.input_sheets}
+    reference_summaries = {summary.sheet: summary for summary in inspection.reference_rows}
 
     for build in build_sheets:
         worksheet = workbook[build.sheet]
@@ -264,8 +264,13 @@ def _reference_rows(
         if worksheet[f"AE{reference}"].value != f"=AE{total}":
             problems.append(f"{build.sheet}: dynamic reference cell is not linked")
 
-        if build.sheet == "REGULAR '21":
-            for column in ("FY", "GJ", "GK", "GL", "GM"):
+        reference_summary = reference_summaries.get(build.sheet)
+        if reference_summary is not None:
+            for coordinate in reference_summary.intentional_zero_cells:
+                match = re.match(r"^([A-Za-z]+)\d+$", coordinate)
+                if match is None:
+                    continue
+                column = match.group(1)
                 if worksheet[f"{column}{reference}"].value != 0:
                     problems.append(
                         f"{build.sheet}: intentional zero {column} changed"
@@ -296,11 +301,11 @@ def _reference_rows(
                         break
 
     return _check(
-        f"reference_rows_{kind}",
+        "reference_rows",
         not problems,
-        f"The {kind} workbook report-reference rows are correctly rebuilt."
+        "The filtered workbook report-reference rows are correctly rebuilt."
         if not problems
-        else f"The {kind} workbook report-reference rows are invalid.",
+        else "The filtered workbook report-reference rows are invalid.",
         details={"problems": problems[:10]} if problems else None,
     )
 
@@ -309,13 +314,12 @@ def _report_references(
     workbook: Workbook,
     inspection: WorkbookInspection,
     build_sheets: list[SheetBuildResult],
-    *,
-    kind: str,
 ) -> ValidationCheck:
     summaries = {summary.name: summary for summary in inspection.input_sheets}
     old_to_new = {
         build.sheet: {
             summaries[build.sheet].reference_row: build.reference_row,
+            summaries[build.sheet].grand_total_row: build.grand_total_row,
         }
         for build in build_sheets
     }
@@ -326,11 +330,11 @@ def _report_references(
         *(f"{sheet}!{cell}" for sheet, cell, _ in external[:10]),
     ]
     return _check(
-        f"report_references_{kind}",
+        "report_references",
         not problems,
-        f"The {kind} workbook report formulas use current references."
+        "The filtered workbook report formulas use current references."
         if not problems
-        else f"The {kind} workbook report formulas contain stale or external references.",
+        else "The filtered workbook report formulas contain stale or external references.",
         details={"problems": problems[:10]} if problems else None,
     )
 
@@ -340,31 +344,28 @@ def _partition(plan: SplitPlan) -> ValidationCheck:
     for sheet in plan.sheets:
         original = set(sheet.original_rows)
         included = set(sheet.included_rows)
-        excluded = set(sheet.excluded_rows)
+        not_selected = set(sheet.not_selected_rows)
         undated = set(sheet.undated_rows)
 
-        if len(included) != len(sheet.included_rows) or len(excluded) != len(
-            sheet.excluded_rows
+        if (
+            len(included) != len(sheet.included_rows)
+            or len(not_selected) != len(sheet.not_selected_rows)
+            or len(undated) != len(sheet.undated_rows)
         ):
-            problems.append(f"{sheet.sheet}: duplicate selected rows")
+            problems.append(f"{sheet.sheet}: duplicate rows in the filter plan")
 
-        if not included.isdisjoint(excluded):
-            problems.append(f"{sheet.sheet}: records assigned to both outputs")
-
-        if plan.undated_policy == UndatedPolicy.REQUIRE_REVIEW:
-            if (
-                not included.isdisjoint(undated)
-                or not excluded.isdisjoint(undated)
-                or (included | excluded | undated) != original
-            ):
-                problems.append(f"{sheet.sheet}: undated rows are not partitioned")
-        elif (included | excluded) != original:
+        if (
+            not included.isdisjoint(not_selected)
+            or not included.isdisjoint(undated)
+            or not not_selected.isdisjoint(undated)
+            or (included | not_selected | undated) != original
+        ):
             problems.append(f"{sheet.sheet}: records were lost or duplicated")
 
     return _check(
         "record_partition",
         not problems,
-        "Every record is assigned exactly once."
+        "Every record is included, not selected, or omitted as undated exactly once."
         if not problems
         else "Record partitioning failed.",
         details={"problems": problems[:10]} if problems else None,
@@ -373,12 +374,13 @@ def _partition(plan: SplitPlan) -> ValidationCheck:
 
 def _record_reconciliation(
     source: Workbook,
-    outputs: list[tuple[str, Workbook, list[SheetBuildResult]]],
-    plan: SplitPlan,
+    output: Workbook,
+    build_sheets: list[SheetBuildResult],
 ) -> ValidationCheck:
     problems: list[str] = []
     compared = 0
     source_indices = {sheet: index_cells(source[sheet]) for sheet in INPUT_SHEETS}
+    output_indices = {sheet: index_cells(output[sheet]) for sheet in INPUT_SHEETS}
     source_fingerprints: dict[tuple[str, int], str] = {}
 
     def fingerprint(sheet: str, row: int) -> str:
@@ -389,28 +391,24 @@ def _record_reconciliation(
             )
         return source_fingerprints[key]
 
-    for kind, workbook, build_sheets in outputs:
-        builds = {build.sheet: build for build in build_sheets}
-        for sheet_name in INPUT_SHEETS:
-            build = builds[sheet_name]
-            output_index = index_cells(workbook[sheet_name])
-            selected = build.selected_rows
-            output_rows = list(range(4, build.data_end_row + 1))
-            if len(output_rows) != len(selected):
-                problems.append(f"{kind} {sheet_name}: record count mismatch")
-                continue
-            for offset, (source_row, output_row) in enumerate(
-                zip(selected, output_rows, strict=True)
-            ):
-                output_fingerprint = _fingerprint(
-                    workbook[sheet_name], output_row, output_index
-                )
-                if output_fingerprint != fingerprint(sheet_name, source_row):
-                    problems.append(
-                        f"{kind} {sheet_name}: record mismatch at position {offset}"
-                    )
-                    break
-                compared += 1
+    builds = {build.sheet: build for build in build_sheets}
+    for sheet_name in INPUT_SHEETS:
+        build = builds[sheet_name]
+        selected = build.selected_rows
+        output_rows = list(range(build.data_start_row, build.data_end_row + 1))
+        if len(output_rows) != len(selected):
+            problems.append(f"{sheet_name}: record count mismatch")
+            continue
+        for offset, (source_row, output_row) in enumerate(
+            zip(selected, output_rows, strict=True)
+        ):
+            output_fingerprint = _fingerprint(
+                output[sheet_name], output_row, output_indices[sheet_name]
+            )
+            if output_fingerprint != fingerprint(sheet_name, source_row):
+                problems.append(f"{sheet_name}: record mismatch at position {offset}")
+                break
+            compared += 1
 
     return _check(
         "record_reconciliation",
@@ -428,29 +426,29 @@ def _record_reconciliation(
 
 
 def _formula_errors(
-    outputs: list[tuple[str, Workbook, Workbook]],
+    formulas: Workbook,
+    values: Workbook,
 ) -> tuple[ValidationCheck, ValidationCheck]:
     report_errors: list[str] = []
     input_errors: list[str] = []
     missing_cached = 0
 
-    for kind, formulas, values in outputs:
-        for sheet_name in REPORT_SHEETS:
-            for cell in formulas[sheet_name]._cells.values():
-                value = values[sheet_name][cell.coordinate].value
-                if isinstance(value, str) and value.startswith("#"):
-                    report_errors.append(f"{kind} {sheet_name}!{cell.coordinate}")
-                if (
-                    isinstance(cell.value, str)
-                    and cell.value.startswith("=")
-                    and value is None
-                ):
-                    missing_cached += 1
+    for sheet_name in REPORT_SHEETS:
+        for cell in formulas[sheet_name]._cells.values():
+            value = values[sheet_name][cell.coordinate].value
+            if isinstance(value, str) and value.startswith("#"):
+                report_errors.append(f"{sheet_name}!{cell.coordinate}")
+            if (
+                isinstance(cell.value, str)
+                and cell.value.startswith("=")
+                and value is None
+            ):
+                missing_cached += 1
 
-        for sheet_name in INPUT_SHEETS:
-            for cell in values[sheet_name]._cells.values():
-                if isinstance(cell.value, str) and cell.value.startswith("#"):
-                    input_errors.append(f"{kind} {sheet_name}!{cell.coordinate}")
+    for sheet_name in INPUT_SHEETS:
+        for cell in values[sheet_name]._cells.values():
+            if isinstance(cell.value, str) and cell.value.startswith("#"):
+                input_errors.append(f"{sheet_name}!{cell.coordinate}")
 
     report_check = _check(
         "report_formula_errors",
@@ -477,41 +475,103 @@ def _formula_errors(
     return report_check, input_check
 
 
-def _numeric_reconciliation(
-    source: Workbook,
-    source_values: Workbook,
-    included_values: Workbook,
-    excluded_values: Workbook,
+def _included_totals(
+    output: Workbook,
+    output_values: Workbook,
+    build_sheets: list[SheetBuildResult],
     tolerance: float,
 ) -> ValidationCheck:
-    additive = additive_report_cells(source)
+    problems: list[str] = []
+    checked = 0
+    max_difference = 0.0
+
+    for build in build_sheets:
+        formulas = output[build.sheet]
+        values = output_values[build.sheet]
+        for column in range(1, formulas.max_column + 1):
+            total_cell = formulas.cell(row=build.grand_total_row, column=column)
+            formula = total_cell.value
+            if not isinstance(formula, str):
+                continue
+            match = SUM_TOTAL_RE.fullmatch(formula)
+            if not match:
+                continue
+            start_col, start_row, end_col, end_row = match.groups()
+            if (
+                start_col.upper() != end_col.upper()
+                or int(start_row) != build.data_start_row
+                or int(end_row) != build.data_end_row
+            ):
+                continue
+            total_value = values.cell(
+                row=build.grand_total_row, column=column
+            ).value
+            if not isinstance(total_value, (int, float)):
+                problems.append(f"{build.sheet}: non-numeric total column")
+                continue
+            column_sum = 0.0
+            for row in range(build.data_start_row, build.data_end_row + 1):
+                value = values.cell(row=row, column=column).value
+                if isinstance(value, (int, float)):
+                    column_sum += float(value)
+            difference = abs(column_sum - float(total_value))
+            max_difference = max(max_difference, difference)
+            checked += 1
+            if difference > tolerance:
+                problems.append(f"{build.sheet}: total mismatch")
+
+    return _check(
+        "included_totals",
+        not problems,
+        f"All {checked} checked input totals match the included records within {tolerance}."
+        if not problems
+        else "Included input totals do not match the included records.",
+        details={
+            "checked": checked,
+            "max_difference": round(max_difference, 6),
+            "tolerance": tolerance,
+            "problems": problems[:10],
+        }
+        if problems
+        else {
+            "checked": checked,
+            "max_difference": round(max_difference, 6),
+            "tolerance": tolerance,
+        },
+    )
+
+
+def _full_range_identity(
+    source_values: Workbook,
+    output_values: Workbook,
+    tolerance: float,
+) -> ValidationCheck:
     problems: list[str] = []
     compared = 0
     max_difference = 0.0
 
-    for sheet_name, coordinate in sorted(additive):
-        original = source_values[sheet_name][coordinate].value
-        if not isinstance(original, (int, float)):
-            continue
-        included = included_values[sheet_name][coordinate].value
-        excluded = excluded_values[sheet_name][coordinate].value
-        if not isinstance(included, (int, float)) or not isinstance(
-            excluded, (int, float)
-        ):
-            problems.append(f"{sheet_name}!{coordinate}: non-numeric result")
-            continue
-        difference = abs(float(included) + float(excluded) - float(original))
-        max_difference = max(max_difference, difference)
-        compared += 1
-        if difference > tolerance:
-            problems.append(f"{sheet_name}!{coordinate}: additive mismatch")
+    for sheet_name in REPORT_SHEETS:
+        for row in source_values[sheet_name].iter_rows():
+            for cell in row:
+                original = cell.value
+                if not isinstance(original, (int, float)) or isinstance(original, bool):
+                    continue
+                output = output_values[sheet_name][cell.coordinate].value
+                if not isinstance(output, (int, float)) or isinstance(output, bool):
+                    problems.append(f"{sheet_name}!{cell.coordinate}: non-numeric result")
+                    continue
+                difference = abs(float(original) - float(output))
+                max_difference = max(max_difference, difference)
+                compared += 1
+                if difference > tolerance:
+                    problems.append(f"{sheet_name}!{cell.coordinate}: value mismatch")
 
     return _check(
-        "numeric_reconciliation",
+        "full_range_identity",
         not problems,
-        f"All {compared} additive report cells reconcile within {tolerance}."
+        f"All {compared} report values match the source for the full date range within {tolerance}."
         if not problems
-        else "Additive report cells do not reconcile.",
+        else "Full-range report values do not match the source.",
         details={
             "compared": compared,
             "max_difference": round(max_difference, 6),
@@ -527,67 +587,154 @@ def _numeric_reconciliation(
     )
 
 
+def _uploaded_sources_unchanged(sources: list[SourceWorkbook]) -> ValidationCheck:
+    problems = [
+        f"source {source.position}: checksum changed"
+        for source in sources
+        if sha256_file(source.path) != source.checksum
+    ]
+    return _check(
+        "uploaded_sources_unchanged",
+        not problems,
+        "All uploaded source workbooks are unchanged."
+        if not problems
+        else "An uploaded source workbook changed during processing.",
+        details={"problems": problems[:10]} if problems else None,
+    )
+
+
+def _merge_integrity(
+    sources: list[SourceWorkbook],
+    combined: Workbook,
+    inspection: WorkbookInspection,
+) -> ValidationCheck:
+    problems: list[str] = []
+    compared = 0
+    combined_summaries = {summary.name: summary for summary in inspection.input_sheets}
+    combined_indices = {
+        sheet: index_cells(combined[sheet]) for sheet in INPUT_SHEETS
+    }
+    actual_by_sheet = {
+        sheet: [
+            _fingerprint(
+                combined[sheet],
+                row,
+                combined_indices[sheet],
+            )
+            for row in range(
+                combined_summaries[sheet].data_start_row,
+                combined_summaries[sheet].data_end_row + 1,
+            )
+            if row_has_record(combined[sheet], row)
+        ]
+        for sheet in INPUT_SHEETS
+    }
+    expected_by_sheet: dict[str, list[str]] = {sheet: [] for sheet in INPUT_SHEETS}
+
+    for source in sources:
+        if source.inspection is None:
+            problems.append(f"source {source.position}: missing inspection")
+            continue
+        source_summaries = {
+            summary.name: summary for summary in source.inspection.input_sheets
+        }
+        workbook = load_workbook_safe(source.path, data_only=False)
+        try:
+            for sheet_name in INPUT_SHEETS:
+                summary = source_summaries.get(sheet_name)
+                if summary is None:
+                    problems.append(f"source {source.position}: missing sheet")
+                    continue
+                indices = index_cells(workbook[sheet_name])
+                for row in range(summary.data_start_row, summary.data_end_row + 1):
+                    if not row_has_record(workbook[sheet_name], row):
+                        continue
+                    expected_by_sheet[sheet_name].append(
+                        _fingerprint(workbook[sheet_name], row, indices)
+                    )
+        finally:
+            workbook.close()
+
+    for sheet_name in INPUT_SHEETS:
+        actual = actual_by_sheet[sheet_name]
+        expected = expected_by_sheet[sheet_name]
+        compared += len(actual)
+        if len(actual) != len(expected):
+            problems.append(f"{sheet_name}: combined record count mismatch")
+        elif actual != expected:
+            problems.append(f"{sheet_name}: combined record order mismatch")
+
+    return _check(
+        "merge_integrity",
+        not problems,
+        f"All {compared} combined records match the uploaded sources in order."
+        if not problems
+        else "Combined records do not match the uploaded sources.",
+        details={"compared": compared, "problems": problems[:10]}
+        if problems
+        else {"compared": compared},
+    )
+
 def _report_layout(
     source: Workbook,
-    outputs: list[tuple[str, Workbook]],
+    output: Workbook,
 ) -> tuple[ValidationCheck, ValidationCheck, ValidationCheck]:
     print_problems: list[str] = []
     merge_problems: list[str] = []
     dimension_problems: list[str] = []
 
-    for kind, workbook in outputs:
-        for sheet_name in REPORT_SHEETS:
-            original = source[sheet_name]
-            output = workbook[sheet_name]
+    for sheet_name in REPORT_SHEETS:
+        original = source[sheet_name]
+        filtered = output[sheet_name]
 
-            original_setup = (
-                original.print_area,
-                original.page_setup.orientation,
-                original.page_setup.paperSize,
-                original.page_setup.fitToWidth,
-                original.page_setup.fitToHeight,
-                original.page_setup.scale,
-                original.print_title_rows,
-                original.print_title_cols,
+        original_setup = (
+            original.print_area,
+            original.page_setup.orientation,
+            original.page_setup.paperSize,
+            original.page_setup.fitToWidth,
+            original.page_setup.fitToHeight,
+            original.page_setup.scale,
+            original.print_title_rows,
+            original.print_title_cols,
+        )
+        output_setup = (
+            filtered.print_area,
+            filtered.page_setup.orientation,
+            filtered.page_setup.paperSize,
+            filtered.page_setup.fitToWidth,
+            filtered.page_setup.fitToHeight,
+            filtered.page_setup.scale,
+            filtered.print_title_rows,
+            filtered.print_title_cols,
+        )
+        if original_setup != output_setup:
+            print_problems.append(f"{sheet_name}: print settings differ")
+
+        if {str(r) for r in original.merged_cells.ranges} != {
+            str(r) for r in filtered.merged_cells.ranges
+        }:
+            merge_problems.append(f"{sheet_name}: merged ranges differ")
+
+        original_columns = {
+            key: (dimension.width, dimension.hidden)
+            for key, dimension in original.column_dimensions.items()
+        }
+        output_columns = {
+            key: (dimension.width, dimension.hidden)
+            for key, dimension in filtered.column_dimensions.items()
+        }
+        original_rows = {
+            key: (dimension.height, dimension.hidden)
+            for key, dimension in original.row_dimensions.items()
+        }
+        output_rows = {
+            key: (dimension.height, dimension.hidden)
+            for key, dimension in filtered.row_dimensions.items()
+        }
+        if original_columns != output_columns or original_rows != output_rows:
+            dimension_problems.append(
+                f"{sheet_name}: column or row dimensions differ"
             )
-            output_setup = (
-                output.print_area,
-                output.page_setup.orientation,
-                output.page_setup.paperSize,
-                output.page_setup.fitToWidth,
-                output.page_setup.fitToHeight,
-                output.page_setup.scale,
-                output.print_title_rows,
-                output.print_title_cols,
-            )
-            if original_setup != output_setup:
-                print_problems.append(f"{kind} {sheet_name}: print settings differ")
-
-            if {str(r) for r in original.merged_cells.ranges} != {
-                str(r) for r in output.merged_cells.ranges
-            }:
-                merge_problems.append(f"{kind} {sheet_name}: merged ranges differ")
-
-            original_columns = {
-                key: (dimension.width, dimension.hidden)
-                for key, dimension in original.column_dimensions.items()
-            }
-            output_columns = {
-                key: (dimension.width, dimension.hidden)
-                for key, dimension in output.column_dimensions.items()
-            }
-            original_rows = {
-                key: (dimension.height, dimension.hidden)
-                for key, dimension in original.row_dimensions.items()
-            }
-            output_rows = {
-                key: (dimension.height, dimension.hidden)
-                for key, dimension in output.row_dimensions.items()
-            }
-            if original_columns != output_columns or original_rows != output_rows:
-                dimension_problems.append(
-                    f"{kind} {sheet_name}: column or row dimensions differ"
-                )
 
     print_check = _check(
         "report_print_layout",
@@ -624,95 +771,56 @@ def validate_outputs(
     source_path: Path,
     inspection: WorkbookInspection,
     plan: SplitPlan,
-    build: SplitBuildResult,
+    build: OutputBuildResult,
     source_checksum_before: str,
     *,
+    sources: list[SourceWorkbook] | None = None,
     numeric_tolerance: float = NUMERIC_TOLERANCE,
 ) -> ValidationReport:
-    """Validate both output workbooks and return a privacy-safe report."""
+    """Validate the filtered workbook and return a privacy-safe report."""
 
     checks: list[ValidationCheck] = [
         _source_unchanged(source_path, source_checksum_before),
-        _package_integrity([build.included.path, build.excluded.path]),
+        _package_integrity([build.path]),
     ]
+    if sources and len(sources) > 1:
+        checks.append(_uploaded_sources_unchanged(sources))
 
     source = load_workbook_safe(source_path, data_only=False)
     source_values = load_workbook_safe(source_path, data_only=True)
-    included = load_workbook_safe(build.included.path, data_only=False)
-    included_values = load_workbook_safe(build.included.path, data_only=True)
-    excluded = load_workbook_safe(build.excluded.path, data_only=False)
-    excluded_values = load_workbook_safe(build.excluded.path, data_only=True)
+    output = load_workbook_safe(build.path, data_only=False)
+    output_values = load_workbook_safe(build.path, data_only=True)
 
     try:
-        checks.append(_sheet_structure([included, excluded]))
-        checks.append(
-            _input_structure(
-                included, inspection, build.included.sheets, kind="included"
-            )
-        )
-        checks.append(
-            _input_structure(
-                excluded, inspection, build.excluded.sheets, kind="excluded"
-            )
-        )
-        checks.append(
-            _total_formulas(included, build.included.sheets, kind="included")
-        )
-        checks.append(
-            _total_formulas(excluded, build.excluded.sheets, kind="excluded")
-        )
-        checks.append(
-            _reference_rows(
-                included, inspection, build.included.sheets, kind="included"
-            )
-        )
-        checks.append(
-            _reference_rows(
-                excluded, inspection, build.excluded.sheets, kind="excluded"
-            )
-        )
-        checks.append(
-            _report_references(
-                included, inspection, build.included.sheets, kind="included"
-            )
-        )
-        checks.append(
-            _report_references(
-                excluded, inspection, build.excluded.sheets, kind="excluded"
-            )
-        )
+        checks.append(_sheet_structure([output]))
+        checks.append(_input_structure(output, inspection, build.sheets))
+        checks.append(_total_formulas(output, build.sheets))
+        checks.append(_reference_rows(output, inspection, build.sheets))
+        checks.append(_report_references(output, inspection, build.sheets))
         checks.append(_partition(plan))
         checks.append(
-            _record_reconciliation(
-                source,
-                [
-                    ("included", included, build.included.sheets),
-                    ("excluded", excluded, build.excluded.sheets),
-                ],
-                plan,
-            )
+            _record_reconciliation(source, output, build.sheets)
         )
+        if sources and len(sources) > 1:
+            checks.append(_merge_integrity(sources, source, inspection))
 
         report_error_check, input_error_check = _formula_errors(
-            [
-                ("included", included, included_values),
-                ("excluded", excluded, excluded_values),
-            ]
+            output, output_values
         )
         checks.append(report_error_check)
         checks.append(input_error_check)
         checks.append(
-            _numeric_reconciliation(
-                source,
-                source_values,
-                included_values,
-                excluded_values,
-                numeric_tolerance,
-            )
+            _included_totals(output, output_values, build.sheets, numeric_tolerance)
         )
+        if plan.included_total == plan.original_total and plan.not_selected_total == 0:
+            checks.append(
+                _full_range_identity(
+                    source_values, output_values, numeric_tolerance
+                )
+            )
 
         print_check, merge_check, dimension_check = _report_layout(
-            source, [("included", included), ("excluded", excluded)]
+            source, output
         )
         checks.append(print_check)
         checks.append(merge_check)
@@ -721,10 +829,8 @@ def validate_outputs(
         for workbook in (
             source,
             source_values,
-            included,
-            included_values,
-            excluded,
-            excluded_values,
+            output,
+            output_values,
         ):
             workbook.close()
 

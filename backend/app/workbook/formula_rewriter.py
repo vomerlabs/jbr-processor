@@ -8,7 +8,7 @@ from openpyxl.utils import quote_sheetname
 from openpyxl.workbook.workbook import Workbook
 
 from app.core.errors import ProcessingError
-from app.workbook.schema import REPORT_SHEETS
+from app.workbook.schema import REPORT_SHEETS, normalize_label
 
 REPORT_REFERENCE_RE = re.compile(
     r"'(?P<sheet>(?:[^']|'')+)'!"
@@ -35,7 +35,7 @@ NBB_EXTERNAL_REPLACEMENTS: dict[str, tuple[str, str]] = {
 }
 
 CONSO_EXTERNAL_CELL = "C80"
-CONSO_REPLACEMENT = "'NBB SUM'!C91"
+TOTAL_PACKAGE_LABEL = "TOTAL PACKAGE"
 
 
 def unquote_sheet_name(value: str) -> str:
@@ -108,21 +108,42 @@ def find_stale_report_references(
     return stale
 
 
+def _find_total_package_row(workbook: Workbook) -> int:
+    worksheet = workbook["NBB SUM"]
+    rows = []
+    target = normalize_label(TOTAL_PACKAGE_LABEL)
+    for row in range(1, worksheet.max_row + 1):
+        for column in range(1, 8):
+            value = worksheet.cell(row=row, column=column).value
+            if isinstance(value, str) and normalize_label(value) == target:
+                rows.append(row)
+                break
+    if len(rows) != 1:
+        raise ProcessingError(
+            "The NBB report does not contain exactly one TOTAL PACKAGE row."
+        )
+    return rows[0]
+
+
 def replace_external_references(
     workbook: Workbook,
     reference_rows: dict[str, int],
 ) -> int:
-    """Replace the approved NBB and CONSO external formulas with internal ones."""
+    """Replace approved external formulas with internal ones where present."""
 
     replacements = 0
     nbb = workbook["NBB SUM"]
     for coordinate, (target_sheet, column) in NBB_EXTERNAL_REPLACEMENTS.items():
+        value = nbb[coordinate].value
+        if not (isinstance(value, str) and value.startswith("=") and "[" in value):
+            continue
         target_row = reference_rows[target_sheet]
         nbb[coordinate] = f"={quote_sheetname(target_sheet)}!{column}{target_row}"
         replacements += 1
 
     conso = workbook["CONSO SUM"]
-    conso[CONSO_EXTERNAL_CELL] = f"={CONSO_REPLACEMENT}"
+    total_package_row = _find_total_package_row(workbook)
+    conso[CONSO_EXTERNAL_CELL] = f"='NBB SUM'!C{total_package_row}"
     replacements += 1
 
     return replacements

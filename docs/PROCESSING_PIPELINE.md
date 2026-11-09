@@ -1,26 +1,48 @@
 # Processing Pipeline
 
-The process endpoint runs the full Phase 3 pipeline asynchronously.
+The process endpoint runs the full pipeline asynchronously and produces one
+filtered workbook.
 
 ## Stages
 
-1. Build a split plan from the inspected workbook and the requested filter.
-2. Reject undated or invalid rows when the policy requires review.
-3. Build independent included and excluded workbooks from the source.
-4. Rebuild input regions and summary blocks.
-5. Rewrite report references to the new input reference rows.
-6. Replace the 12 NBB external formulas and the CONSO external formula.
-7. Remove `xl/externalLinks` parts and relationships from each package.
-8. Set `fullCalcOnLoad` and save the openpyxl-built file.
-9. Recalculate each output with LibreOffice in a unique profile.
-10. Inject the recalculated cached values into the openpyxl-built file.
-11. Validate both outputs for structure, records, formulas, errors, numeric
-    reconciliation, and report print layout.
-12. Set the job to `completed` on pass/warning, or `validation_failed` on a
+1. For multi-workbook jobs, merge the uploaded sources in order into one
+   combined workbook, repair report references, recalculate it, and inspect it.
+2. Build a filter plan from the inspected source and the requested dates.
+3. Omit records with blank or invalid dates; count them in the preview.
+   Padded template rows are not records and are omitted by the rebuild.
+4. Build one filtered workbook from an independent copy of the combined source.
+5. Rebuild input regions and summary blocks, writing the included rows in
+   ascending `DATE TRANSMITTED` order, renumbering the `NO` column, and
+   rewriting totals that ended at `GRAND TOTAL - 1` to the filtered last record.
+6. Rewrite report references to the new input reference rows and grand-total
+   rows.
+7. Replace the 12 NBB external formulas and the CONSO external formula.
+8. Remove `xl/externalLinks` parts and relationships from the package.
+9. Set `fullCalcOnLoad` and save the openpyxl-built file.
+10. Recalculate the output with LibreOffice in a unique profile.
+11. Inject the recalculated cached values into the openpyxl-built file.
+12. Validate structure, records, formulas, errors, input totals, report layout,
+    and — when the filter selects every record — full-range report identity.
+13. Set the job to `completed` on pass/warning, or `validation_failed` on a
     critical failure.
-13. Enable downloads only for `completed` jobs whose validation allows them.
+14. Enable the download only for `completed` jobs whose validation allows it.
 
-Downloads are never enabled before validation finishes.
+The download is never enabled before validation finishes. A completed job can
+be processed again with different dates; the previous output is replaced and
+the download gate resets while the new run is processing.
+
+## Merge stage
+
+For multi-file uploads, the first workbook supplies the template. Sources must
+use the same nine-sheet layout, headers, data start row, and summary-block
+offsets. Records are appended in upload order; duplicates are kept. Appended
+rows take their values, formulas, hyperlinks, and comments from their source,
+but use the base workbook's data-row styles and dimensions to avoid
+cross-workbook style-index corruption.
+
+The combined source is recalculated with LibreOffice before inspection because
+inspection and processing rely on current cached report values. Single-file
+uploads skip the merge stage.
 
 ## Why values are injected
 
@@ -47,10 +69,15 @@ preserves the report layout while still providing recalculated results.
 ## Full-range identity
 
 Processing the entire original date range must reproduce the original report
-values. The verified fixture comparison allows a maximum difference of `0.05`
-because LibreOffice and Excel round intermediate values slightly differently.
-The largest observed difference in the fixture is under `0.05`; most cells match
-exactly.
+values. When the filter selects every record, the validator compares all numeric
+report cells in the filtered output against the source. The verified fixture
+comparison allows a maximum difference of `0.05`; the configured tolerance is
+`0.1`.
+
+For partial filters, there is no second output to support the old
+`included + excluded ≈ original` comparison. Partial-range report values are
+validated structurally and for formula errors, and input totals are reconciled
+against the included records.
 
 ## External references
 

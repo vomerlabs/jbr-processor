@@ -24,6 +24,8 @@ class Settings(BaseSettings):
 
     temp_root: Path = Field(default=Path("/tmp/jbr-processor"))
     max_upload_mb: int = Field(default=25, ge=1, le=500)
+    max_total_upload_mb: int = Field(default=100, ge=1, le=2000)
+    max_merge_files: int = Field(default=12, ge=1, le=50)
     max_zip_uncompressed_mb: int = Field(default=250, ge=1, le=5000)
     max_zip_entries: int = Field(default=2000, ge=1, le=100000)
     job_ttl_hours: int = Field(default=4, ge=1, le=168)
@@ -38,6 +40,10 @@ class Settings(BaseSettings):
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
+
+    @property
+    def max_total_upload_bytes(self) -> int:
+        return self.max_total_upload_mb * 1024 * 1024
 
     @property
     def max_zip_uncompressed_bytes(self) -> int:

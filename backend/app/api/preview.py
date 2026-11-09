@@ -37,10 +37,8 @@ async def preview_job(
             build_split_plan,
             workbook,
             job.inspection,
-            mode=payload.mode,
             start_date=payload.start_date,
             end_date=payload.end_date,
-            undated_policy=payload.undated_policy,
         )
     finally:
         await run_in_threadpool(workbook.close)
@@ -50,7 +48,7 @@ async def preview_job(
             name=sheet.sheet,
             original=sheet.original_count,
             included=sheet.included_count,
-            excluded=sheet.excluded_count,
+            not_selected=sheet.not_selected_count,
             undated=sheet.undated_count,
             invalid=sheet.invalid_count,
         )
@@ -58,16 +56,13 @@ async def preview_job(
     ]
 
     return PreviewResponse(
-        mode=plan.mode,
         start_date=plan.start_date,
         end_date=plan.end_date,
-        undated_policy=plan.undated_policy,
-        requires_review=plan.requires_review,
         sheets=sheets,
         totals=PreviewTotals(
             original=plan.original_total,
             included=plan.included_total,
-            excluded=plan.excluded_total,
+            not_selected=plan.not_selected_total,
             undated=plan.undated_total,
             invalid=plan.invalid_total,
         ),

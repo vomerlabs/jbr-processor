@@ -27,6 +27,7 @@ def _workbook() -> Workbook:
     workbook["NBB SUM"]["F15"] = "='[2]LIFETIME ''21'!GC469"
 
     workbook["CONSO SUM"]["C80"] = "='[1]NBB SUM'!C93"
+    workbook["NBB SUM"]["B91"] = "TOTAL PACKAGE"
     return workbook
 
 
@@ -50,7 +51,7 @@ def test_repair_rewrites_reports_and_external_cells() -> None:
     )
 
     assert rewrites == 4
-    assert replacements == 13
+    assert replacements == 4
     assert workbook["PHIC SUM"]["C10"].value == "='REGULAR ''21'!L53"
     assert workbook["PHIC SUM"]["D10"].value == "='POS ''21'!L100"
     assert workbook["SC SUM"]["C10"].value == "='NHTS''21'!L40"
@@ -60,5 +61,43 @@ def test_repair_rewrites_reports_and_external_cells() -> None:
     assert workbook["NBB SUM"]["E15"].value == "='NHTS''21'!GC40"
     assert workbook["NBB SUM"]["F15"].value == "='LIFETIME ''21'!GC60"
     assert workbook["CONSO SUM"]["C80"].value == "='NBB SUM'!C91"
+    assert workbook["NBB SUM"]["D16"].value is None
 
+    assert find_external_formulas(workbook) == []
+
+
+def test_padded_layout_leaves_internal_nbb_cells_untouched() -> None:
+    workbook = _workbook()
+    # Simulate the padded layout: no external NBB cells, shifted total package.
+    workbook["NBB SUM"]["D15"] = None
+    workbook["NBB SUM"]["E15"] = None
+    workbook["NBB SUM"]["F15"] = None
+    workbook["NBB SUM"]["B91"] = None
+    workbook["NBB SUM"]["B93"] = "TOTAL PACKAGE"
+    workbook["NBB SUM"]["D17"] = "='POS ''21'!GC922"
+    workbook["PHIC SUM"]["C10"] = "='REGULAR ''21'!L395"
+    workbook["PHIC SUM"]["D10"] = "='POS ''21'!L922"
+    workbook["SC SUM"]["C10"] = "='NHTS''21'!L431"
+    workbook["MSS SUM"]["C10"] = "='LIFETIME ''21'!L469"
+
+    rewrites, replacements = repair_report_formulas(
+        workbook,
+        {
+            "REGULAR '21": {395: 53},
+            "POS '21": {922: 100},
+            "NHTS'21": {431: 40},
+            "LIFETIME '21": {469: 60},
+        },
+        {
+            "REGULAR '21": 53,
+            "POS '21": 100,
+            "NHTS'21": 40,
+            "LIFETIME '21": 60,
+        },
+    )
+
+    assert rewrites == 5
+    assert replacements == 1
+    assert workbook["NBB SUM"]["D17"].value == "='POS ''21'!GC100"
+    assert workbook["CONSO SUM"]["C80"].value == "='NBB SUM'!C93"
     assert find_external_formulas(workbook) == []

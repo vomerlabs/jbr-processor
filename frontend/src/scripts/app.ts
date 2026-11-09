@@ -1,6 +1,8 @@
-import { ApiError, formatBytes, uploadWorkbook } from "./api";
+import { ApiError, formatBytes, uploadWorkbooks } from "./api";
 
-const MAX_BYTES = 25 * 1024 * 1024;
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const MAX_FILES = 12;
 
 function byId<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -21,40 +23,88 @@ function initUploadPage() {
   const input = byId<HTMLInputElement>("file-input");
   const dropzone = byId<HTMLLabelElement>("dropzone");
   const fileMeta = byId<HTMLParagraphElement>("file-meta");
+  const fileList = byId<HTMLUListElement>("file-list");
   const button = byId<HTMLButtonElement>("upload-button");
 
-  if (!input || !dropzone || !fileMeta || !button) return;
+  if (!input || !dropzone || !fileMeta || !fileList || !button) return;
 
-  let selectedFile: File | null = null;
+  let selectedFiles: File[] = [];
 
-  const setFile = (file: File | null) => {
-    selectedFile = file;
-    button.disabled = !file;
+  const totalBytes = () =>
+    selectedFiles.reduce((sum, file) => sum + file.size, 0);
 
-    if (!file) {
+  const render = () => {
+    fileList.replaceChildren();
+    selectedFiles.forEach((file, index) => {
+      const item = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = `${index + 1}. ${file.name} · ${formatBytes(file.size)}`;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "ghost";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        selectedFiles.splice(index, 1);
+        render();
+      });
+      item.append(label, remove);
+      fileList.append(item);
+    });
+
+    button.disabled = selectedFiles.length === 0;
+    if (selectedFiles.length === 0) {
       fileMeta.textContent = "";
       return;
     }
+    fileMeta.textContent = `${selectedFiles.length} file${
+      selectedFiles.length === 1 ? "" : "s"
+    } selected · ${formatBytes(totalBytes())} total. Workbooks are merged in this order.`;
+  };
 
-    if (!file.name.toLowerCase().endsWith(".xlsx")) {
-      fileMeta.textContent = "Choose an .xlsx workbook. Macro-enabled files are not supported.";
-      selectedFile = null;
-      button.disabled = true;
+  const addFiles = (files: File[]) => {
+    const accepted: File[] = [];
+    const rejected: string[] = [];
+
+    for (const file of files) {
+      if (!file.name.toLowerCase().endsWith(".xlsx")) {
+        rejected.push(`${file.name}: choose an .xlsx workbook`);
+        continue;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        rejected.push(
+          `${file.name}: ${formatBytes(file.size)} exceeds the 25 MB per-file limit`,
+        );
+        continue;
+      }
+      accepted.push(file);
+    }
+
+    if (selectedFiles.length + accepted.length > MAX_FILES) {
+      showStatus(`Select at most ${MAX_FILES} workbooks at a time.`, "error");
       return;
     }
 
-    if (file.size > MAX_BYTES) {
-      fileMeta.textContent = `This file is ${formatBytes(file.size)}. The maximum upload size is 25 MB.`;
-      selectedFile = null;
-      button.disabled = true;
+    if (totalBytes() + accepted.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) {
+      showStatus("The selected workbooks exceed the 100 MB total limit.", "error");
       return;
     }
 
-    fileMeta.textContent = `${file.name} · ${formatBytes(file.size)}`;
+    selectedFiles = [...selectedFiles, ...accepted];
+    render();
+
+    if (rejected.length > 0) {
+      showStatus(rejected.join("; "), "error");
+    } else if (accepted.length > 0) {
+      showStatus(
+        `${accepted.length} workbook${accepted.length === 1 ? "" : "s"} added.`,
+        "info",
+      );
+    }
   };
 
   input.addEventListener("change", () => {
-    setFile(input.files?.[0] ?? null);
+    addFiles(Array.from(input.files ?? []));
+    input.value = "";
   });
 
   for (const eventName of ["dragenter", "dragover"]) {
@@ -73,33 +123,31 @@ function initUploadPage() {
   dropzone.addEventListener("drop", (event) => {
     event.preventDefault();
     dropzone.classList.remove("is-dragging");
-    const file = event.dataTransfer?.files?.[0] ?? null;
-    if (!file) return;
-
-    try {
-      const transfer = new DataTransfer();
-      transfer.items.add(file);
-      input.files = transfer.files;
-    } catch {
-      // The selected file is still submitted from selectedFile.
-    }
-    setFile(file);
+    addFiles(Array.from(event.dataTransfer?.files ?? []));
   });
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!selectedFile) {
-      showStatus("Choose an .xlsx workbook first.", "error");
+    if (selectedFiles.length === 0) {
+      showStatus("Choose at least one .xlsx workbook first.", "error");
       return;
     }
 
     button.disabled = true;
     const originalLabel = button.textContent;
-    button.textContent = "Uploading and inspecting…";
-    showStatus("Uploading and inspecting the workbook. This may take a few seconds.", "info");
+    button.textContent =
+      selectedFiles.length > 1
+        ? "Uploading, merging, and inspecting…"
+        : "Uploading and inspecting…";
+    showStatus(
+      selectedFiles.length > 1
+        ? `Uploading ${selectedFiles.length} workbooks. Merging and recalculating may take a minute or two.`
+        : "Uploading and inspecting the workbook. This may take a few seconds.",
+      "info",
+    );
 
     try {
-      const response = await uploadWorkbook(selectedFile);
+      const response = await uploadWorkbooks(selectedFiles);
       showStatus("Inspection complete. Opening the job…", "success");
       window.location.assign(`/jobs/${encodeURIComponent(response.job_id)}`);
     } catch (error) {
@@ -113,7 +161,7 @@ function initUploadPage() {
     }
   });
 
-  setFile(input.files?.[0] ?? null);
+  render();
 }
 
 if (document.readyState === "loading") {

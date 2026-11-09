@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,6 +15,7 @@ from app.core.security import new_job_id, validate_job_id
 from app.schemas.job import JobStatus
 from app.schemas.validation import ValidationReport
 from app.schemas.workbook import WorkbookInspection
+from app.workbook.sources import SourceWorkbook
 
 
 @dataclass
@@ -25,21 +27,32 @@ class Job:
     created_at: datetime
     updated_at: datetime
     expires_at: datetime
+    sources: list[SourceWorkbook] = field(default_factory=list)
+    combined_path: Path | None = None
     inspection: WorkbookInspection | None = None
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
-    filter_mode: str | None = None
     start_date: str | None = None
     end_date: str | None = None
-    undated_policy: str | None = None
     included_path: Path | None = None
-    excluded_path: Path | None = None
     process_summary: dict | None = None
     validation: ValidationReport | None = None
 
     @property
+    def source_count(self) -> int:
+        return len(self.sources)
+
+    @property
+    def source_paths(self) -> list[Path]:
+        return [source.path for source in self.sources]
+
+    @property
     def source_path(self) -> Path:
-        return self.directory / "source.xlsx"
+        if self.combined_path is not None:
+            return self.combined_path
+        if not self.sources:
+            raise RuntimeError("The job has no source workbook.")
+        return self.sources[0].path
 
 
 class JobStore:
@@ -52,20 +65,36 @@ class JobStore:
         self._jobs: dict[str, Job] = {}
         self._lock = threading.RLock()
 
-    def create(self, filename: str) -> Job:
+    def create(self, filenames: str | Sequence[str]) -> Job:
+        normalized = [filenames] if isinstance(filenames, str) else list(filenames)
+        if not normalized:
+            raise ValueError("At least one filename is required.")
+
         job_id = new_job_id()
         directory = self.root / job_id
         directory.mkdir(mode=0o700, parents=False, exist_ok=False)
 
+        sources_dir = directory / "sources"
+        sources_dir.mkdir(mode=0o700, parents=False, exist_ok=False)
+        sources = [
+            SourceWorkbook(
+                position=index,
+                filename=filename,
+                path=sources_dir / f"source-{index:03d}.xlsx",
+            )
+            for index, filename in enumerate(normalized, start=1)
+        ]
+
         now = datetime.now(UTC)
         job = Job(
             job_id=job_id,
-            filename=filename,
+            filename=normalized[0],
             directory=directory,
             status=JobStatus.UPLOADED,
             created_at=now,
             updated_at=now,
             expires_at=now + timedelta(seconds=self.settings.job_ttl_seconds),
+            sources=sources,
         )
         with self._lock:
             self._jobs[job_id] = job

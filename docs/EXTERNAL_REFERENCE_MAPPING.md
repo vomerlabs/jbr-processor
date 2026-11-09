@@ -1,15 +1,21 @@
 # External Reference Mapping
 
-The workbook contains 13 external workbook formula cells and two external-link
-relationships. The user approved replacing them with internal references. The
-targets below were derived from report structure, adjacent formulas, and input
-sheet column labels. They were not inferred from similar row numbers alone.
+The compact workbook contains 13 external formula cells: 12 in `NBB SUM` and one
+in `CONSO SUM`. The padded June/July variant contains only the `CONSO SUM`
+external formula; its NBB metrics are already internal.
 
-## NBB SUM: 12 external cells
+Replacement is conditional: an NBB mapping cell is changed only when it actually
+contains an external formula. Blank or already-internal NBB cells are left
+untouched. `CONSO SUM!C80` is always retargeted to the `TOTAL PACKAGE` row in
+`NBB SUM`.
+
+## NBB SUM: 12 external cells in the compact template
 
 All 12 cells are in rows 15, 16, 19, and 20, columns D, E, and F. They refer to
 the old workbook's report-reference rows for `POS '21`, `NHTS'21`, and
-`LIFETIME '21`.
+`LIFETIME '21`. In the padded template those cells are blank and the equivalent
+metrics already use internal references at rows 17, 18, 21, and 22. Because the
+replacement is conditional, the padded workbook's NBB rows are untouched.
 
 | NBB cell | Original external formula | Replacement internal formula |
 |---|---|---|
@@ -47,18 +53,18 @@ the old workbook's report-reference rows for `POS '21`, `NHTS'21`, and
 
 | Cell | Original formula | Replacement |
 |---|---|---|
-| `C80` | `'[1]NBB SUM'!C93` | `'NBB SUM'!C91` |
+| `C80` | `'[1]NBB SUM'!C93` | `'NBB SUM'!C<TOTAL PACKAGE row>` |
 
 ### Derivation evidence
 
 - `CONSO SUM` row 80 is `Excess NBB`.
-- The adjacent columns already use the NBB report:
-  - `D80 = 'NBB SUM'!D91`
-  - `E80 = 'NBB SUM'!E91`
-  - `F80 = 'NBB SUM'!F91`
-- `NBB SUM` row 91 is `TOTAL PACKAGE`.
-- `NBB SUM` row 93 is the `Prepared by:` signature block, not a value.
-- Therefore `C80` must be `'NBB SUM'!C91`.
+- The target is the `TOTAL PACKAGE` row in `NBB SUM`, column C.
+- In the compact template that row is 91, so the replacement is
+  `'NBB SUM'!C91`.
+- In the padded June/July template that row is 93, so the replacement is
+  `'NBB SUM'!C93`.
+- The app discovers the row by its `TOTAL PACKAGE` label and fails safely when
+  the label is missing or ambiguous.
 
 ## Link cleanup
 
@@ -76,6 +82,7 @@ After formula replacement:
 
 - No formula may contain `[`.
 - No `xl/externalLinks` part may remain.
-- The 12 NBB cells must point at the corresponding output reference row.
-- `CONSO SUM!C80` must equal `'NBB SUM'!C91`.
+- Every replaced NBB cell must point at the corresponding output reference row.
+- `CONSO SUM!C80` must equal `'NBB SUM'!C<TOTAL PACKAGE row>` (`C91` compact,
+  `C93` padded).
 - Full-range output values for these cells must match the original.

@@ -88,7 +88,7 @@ def test_upload_and_inspect_real_workbook(real_job, reference_workbook_path: Pat
     assert status_response.json()["download_available"] is False
 
     # The stored source is byte-identical to the upload and the original.
-    stored = settings.temp_root / job_id / "source.xlsx"
+    stored = settings.temp_root / job_id / "sources" / "source-001.xlsx"
     assert stored.exists()
     assert sha256_file(stored) == sha256_file(reference_workbook_path)
 
@@ -107,47 +107,49 @@ def test_preview_counts(real_job) -> None:
     response = client.post(
         f"/api/v1/jobs/{job_id}/preview",
         json={
-            "mode": "include_range",
             "start_date": "2026-09-01",
             "end_date": "2026-09-01",
-            "undated_policy": "require_review",
         },
     )
     assert response.status_code == 200, response.text
     preview = response.json()
-    assert preview["requires_review"] is False
     assert preview["totals"] == {
         "original": 1_188,
         "included": 47,
-        "excluded": 1_141,
+        "not_selected": 1_141,
         "undated": 0,
         "invalid": 0,
     }
     for sheet in preview["sheets"]:
-        assert sheet["included"] + sheet["excluded"] == sheet["original"]
+        assert sheet["included"] + sheet["not_selected"] == sheet["original"]
 
     response = client.post(
         f"/api/v1/jobs/{job_id}/preview",
         json={
-            "mode": "exclude_range",
-            "start_date": "2026-09-01",
-            "end_date": "2026-09-30",
-            "undated_policy": "require_review",
-        },
-    )
-    assert response.status_code == 200
-    excluded_preview = response.json()
-    assert excluded_preview["totals"]["included"] == 0
-    assert excluded_preview["totals"]["excluded"] == 1_188
-
-    response = client.post(
-        f"/api/v1/jobs/{job_id}/preview",
-        json={
-            "mode": "include_range",
             "start_date": "2026-09-30",
             "end_date": "2026-09-01",
-            "undated_policy": "require_review",
         },
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "invalid_filter"
+
+
+def test_excluded_download_route_is_removed(client) -> None:
+    response = client.get(
+        "/api/v1/jobs/aaaaaaaaaaaaaaaaaaaaaaaa/downloads/excluded"
+    )
+    assert response.status_code == 404
+
+
+def test_legacy_undated_policy_field_is_ignored(real_job) -> None:
+    client, body, _ = real_job
+    response = client.post(
+        f"/api/v1/jobs/{body['job_id']}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-01",
+            "undated_policy": "included",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert "undated_policy" not in response.json()

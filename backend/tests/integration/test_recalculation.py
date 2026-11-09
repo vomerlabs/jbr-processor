@@ -11,7 +11,6 @@ import pytest
 from openpyxl import Workbook
 
 from app.core.security import sha256_file
-from app.workbook.classifier import FilterMode, UndatedPolicy
 from app.workbook.external_links import count_external_link_parts
 from app.workbook.formula_rewriter import find_external_formulas
 from app.workbook.io import load_workbook_safe
@@ -67,16 +66,14 @@ def test_full_range_recalculation_matches_original(
         plan = build_split_plan(
             source_workbook,
             reference_inspection,
-            mode=FilterMode.INCLUDE_RANGE,
             start_date=date(2026, 9, 1),
             end_date=date(2026, 9, 30),
-            undated_policy=UndatedPolicy.REQUIRE_REVIEW,
         )
     finally:
         source_workbook.close()
 
     assert plan.included_total == 1_188
-    assert plan.excluded_total == 0
+    assert plan.not_selected_total == 0
 
     result = process_workbook(
         reference_workbook_path,
@@ -86,12 +83,12 @@ def test_full_range_recalculation_matches_original(
         tmp_path / "profiles",
     )
     assert sha256_file(reference_workbook_path) == source_hash
-    assert result.included.injected_cells > 0
-    assert count_external_link_parts(result.included.path) == 0
+    assert result.output.injected_cells > 0
+    assert count_external_link_parts(result.output.path) == 0
 
     original = load_workbook_safe(reference_workbook_path, data_only=True)
-    output = load_workbook_safe(result.included.path, data_only=True)
-    output_formulas = load_workbook_safe(result.included.path, data_only=False)
+    output = load_workbook_safe(result.output.path, data_only=True)
+    output_formulas = load_workbook_safe(result.output.path, data_only=False)
     try:
         max_difference = 0.0
         compared = 0

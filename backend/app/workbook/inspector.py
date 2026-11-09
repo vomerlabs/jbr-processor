@@ -96,13 +96,40 @@ def _count_total_range_mismatches(
         if not match:
             continue
         start_col, start_row, end_col, end_row = match.groups()
+        accepted_end_rows = {expected_end, total_row - 1}
         if (
             start_col.upper() != end_col.upper()
             or int(start_row) != expected_start
-            or int(end_row) != expected_end
+            or int(end_row) not in accepted_end_rows
         ):
             mismatches += 1
     return mismatches
+
+
+def _template_last_column(worksheet: Worksheet, data_start_row: int) -> int:
+    last_column = 0
+    for row in range(1, data_start_row + 1):
+        for column in range(1, worksheet.max_column + 1):
+            if worksheet.cell(row=row, column=column).value not in (None, ""):
+                last_column = max(last_column, column)
+    return last_column
+
+
+def _count_unexpected_column_values(
+    worksheet: Worksheet,
+    data_start_row: int,
+    data_end_row: int,
+    template_last_column: int,
+) -> tuple[int, list[str]]:
+    count = 0
+    coordinates: list[str] = []
+    for row in range(data_start_row, data_end_row + 1):
+        for column in range(template_last_column + 1, worksheet.max_column + 1):
+            if worksheet.cell(row=row, column=column).value not in (None, ""):
+                count += 1
+                if len(coordinates) < 10:
+                    coordinates.append(worksheet.cell(row=row, column=column).coordinate)
+    return count, coordinates
 
 
 def _number(value: object) -> float:
@@ -155,6 +182,7 @@ def _classify_reference_row(
         referenced_cells=len(ref_cells),
         formula_cells=formula_cells,
         dynamic_cells=dynamic_cells,
+        referenced_columns=sorted({cell_column(cell) for cell in ref_cells}),
         intentional_zero_cells=intentional_zero,
         static_other_cells=static_other,
     )
@@ -254,7 +282,8 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
 
             if grand_total_row != last_record_row + 1:
                 warnings_list.append(
-                    f"Sheet '{sheet_name}' has blank rows before the grand total."
+                    f"Sheet '{sheet_name}' has pre-filled template rows before the "
+                    "grand total."
                 )
 
             helper_row = grand_total_row + 1
@@ -286,12 +315,28 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
 
             dependencies = scan.report_input_dependencies.get(sheet_name, set())
             off_reference = sorted(
-                cell for cell in dependencies if cell_row(cell) != reference_row
+                cell
+                for cell in dependencies
+                if cell_row(cell) not in (reference_row, grand_total_row)
             )
             if off_reference:
                 warnings_list.append(
-                    f"Sheet '{sheet_name}' is referenced by reports outside its "
-                    f"report-reference row: {', '.join(off_reference[:10])}"
+                    f"Sheet '{sheet_name}' is referenced by reports at unsupported "
+                    f"rows: {', '.join(off_reference[:10])}"
+                )
+
+            template_last_column = _template_last_column(worksheet, data_start)
+            unexpected_count, unexpected_coordinates = _count_unexpected_column_values(
+                worksheet,
+                data_start,
+                last_record_row,
+                template_last_column,
+            )
+            if unexpected_count:
+                warnings_list.append(
+                    f"Sheet '{sheet_name}' has {unexpected_count} values outside the "
+                    "template columns: "
+                    + ", ".join(unexpected_coordinates)
                 )
 
             reference_summary = _classify_reference_row(
@@ -326,6 +371,7 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                     undated=undated,
                     invalid_dates=invalid,
                     total_range_mismatches=total_mismatches,
+                    unexpected_column_values=unexpected_count,
                 )
             )
 

@@ -92,7 +92,7 @@ export interface ValidationReport {
 export interface ProcessTotals {
   original: number;
   included: number;
-  excluded: number;
+  not_selected: number;
   undated: number;
   invalid: number;
 }
@@ -101,7 +101,7 @@ export interface ProcessSheetSummary {
   name: string;
   original: number;
   included: number;
-  excluded: number;
+  not_selected: number;
   undated: number;
   invalid: number;
 }
@@ -114,15 +114,24 @@ export interface ProcessOutputStats {
 }
 
 export interface ProcessSummary {
-  mode: string;
   start_date: string;
   end_date: string;
-  undated_policy: string;
   validation_status: string;
   totals: ProcessTotals;
   sheets: ProcessSheetSummary[];
-  included: ProcessOutputStats;
-  excluded: ProcessOutputStats;
+  output: ProcessOutputStats;
+}
+
+export interface SourceFileSummary {
+  position: number;
+  filename: string;
+  size_bytes: number;
+  records: number;
+  earliest_date: string | null;
+  latest_date: string | null;
+  undated: number;
+  invalid_dates: number;
+  warnings: string[];
 }
 
 export interface JobResponse {
@@ -131,6 +140,8 @@ export interface JobResponse {
   filename: string;
   created_at: string;
   expires_at: string;
+  sources: SourceFileSummary[];
+  source_count: number;
   inspection: WorkbookInspection | null;
   warnings: string[];
   error: string | null;
@@ -152,30 +163,27 @@ export interface UploadResponse {
   job_id: string;
   status: JobStatus;
   filename: string;
+  filenames: string[];
+  source_count: number;
 }
 
 export interface PreviewRequest {
-  mode: "include_range" | "exclude_range";
   start_date: string;
   end_date: string;
-  undated_policy: "require_review" | "included" | "excluded" | "stop";
 }
 
 export interface PreviewSheet {
   name: string;
   original: number;
   included: number;
-  excluded: number;
+  not_selected: number;
   undated: number;
   invalid: number;
 }
 
 export interface PreviewResponse {
-  mode: string;
   start_date: string;
   end_date: string;
-  undated_policy: string;
-  requires_review: boolean;
   sheets: PreviewSheet[];
   totals: ProcessTotals;
 }
@@ -222,9 +230,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-export function uploadWorkbook(file: File): Promise<UploadResponse> {
+export function uploadWorkbooks(files: File[]): Promise<UploadResponse> {
   const body = new FormData();
-  body.append("file", file);
+  for (const file of files) body.append("files", file);
   return request<UploadResponse>("/workbooks", { method: "POST", body });
 }
 
@@ -266,11 +274,8 @@ export function processJob(
   );
 }
 
-export function downloadUrl(
-  jobId: string,
-  kind: "included" | "excluded",
-): string {
-  return `${API_BASE}/jobs/${encodeURIComponent(jobId)}/downloads/${kind}`;
+export function downloadUrl(jobId: string): string {
+  return `${API_BASE}/jobs/${encodeURIComponent(jobId)}/downloads/included`;
 }
 
 export function formatBytes(bytes: number): string {

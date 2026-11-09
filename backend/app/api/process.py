@@ -31,15 +31,13 @@ logger = logging.getLogger(__name__)
 
 def _process_summary(plan, result, validation: ValidationReport) -> dict:
     return {
-        "mode": plan.mode.value,
         "start_date": plan.start_date.isoformat(),
         "end_date": plan.end_date.isoformat(),
-        "undated_policy": plan.undated_policy.value,
         "validation_status": validation.status.value,
         "totals": {
             "original": plan.original_total,
             "included": plan.included_total,
-            "excluded": plan.excluded_total,
+            "not_selected": plan.not_selected_total,
             "undated": plan.undated_total,
             "invalid": plan.invalid_total,
         },
@@ -48,23 +46,17 @@ def _process_summary(plan, result, validation: ValidationReport) -> dict:
                 "name": sheet.sheet,
                 "original": sheet.original_count,
                 "included": sheet.included_count,
-                "excluded": sheet.excluded_count,
+                "not_selected": sheet.not_selected_count,
                 "undated": sheet.undated_count,
                 "invalid": sheet.invalid_count,
             }
             for sheet in plan.sheets
         ],
-        "included": {
-            "report_formula_rewrites": result.build.included.report_formula_rewrites,
-            "external_replacements": result.build.included.external_replacements,
-            "external_link_parts_removed": result.build.included.external_link_parts_removed,
-            "injected_cells": result.included.injected_cells,
-        },
-        "excluded": {
-            "report_formula_rewrites": result.build.excluded.report_formula_rewrites,
-            "external_replacements": result.build.excluded.external_replacements,
-            "external_link_parts_removed": result.build.excluded.external_link_parts_removed,
-            "injected_cells": result.excluded.injected_cells,
+        "output": {
+            "report_formula_rewrites": result.build.report_formula_rewrites,
+            "external_replacements": result.build.external_replacements,
+            "external_link_parts_removed": result.build.external_link_parts_removed,
+            "injected_cells": result.output.injected_cells,
         },
     }
 
@@ -83,10 +75,8 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
                 plan = build_split_plan(
                     workbook,
                     job.inspection,
-                    mode=payload.mode,
                     start_date=payload.start_date,
                     end_date=payload.end_date,
-                    undated_policy=payload.undated_policy,
                 )
             finally:
                 workbook.close()
@@ -108,6 +98,7 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
                     plan,
                     result.build,
                     checksum_before,
+                    sources=job.sources,
                     numeric_tolerance=settings.validation_numeric_tolerance,
                 )
             except Exception:
@@ -132,8 +123,7 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
             store.update(
                 job_id,
                 status=JobStatus.VALIDATION_FAILED,
-                included_path=result.included.path,
-                excluded_path=result.excluded.path,
+                included_path=result.output.path,
                 process_summary=_process_summary(plan, result, validation),
                 validation=validation,
                 error="Output validation failed. Downloads are blocked.",
@@ -149,8 +139,7 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
             store.update(
                 job_id,
                 status=JobStatus.COMPLETED,
-                included_path=result.included.path,
-                excluded_path=result.excluded.path,
+                included_path=result.output.path,
                 process_summary=_process_summary(plan, result, validation),
                 validation=validation,
                 error=None,
@@ -193,6 +182,7 @@ async def process_job(
         raise ProcessingError("The workbook has not been inspected yet.")
     if job.status not in {
         JobStatus.READY,
+        JobStatus.COMPLETED,
         JobStatus.FAILED,
         JobStatus.VALIDATION_FAILED,
     }:
@@ -203,12 +193,9 @@ async def process_job(
     store.update(
         job_id,
         status=JobStatus.PROCESSING,
-        filter_mode=payload.mode.value,
         start_date=payload.start_date.isoformat(),
         end_date=payload.end_date.isoformat(),
-        undated_policy=payload.undated_policy.value,
         included_path=None,
-        excluded_path=None,
         process_summary=None,
         validation=None,
         error=None,

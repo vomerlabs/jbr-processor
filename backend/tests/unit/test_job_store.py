@@ -16,8 +16,10 @@ def test_job_expiry_and_cleanup(tmp_path: Path) -> None:
     settings = Settings(temp_root=tmp_path / "jobs")
     store = JobStore(settings)
 
-    job = store.create("workbook.xlsx")
+    job = store.create(["workbook.xlsx"])
     assert job.directory.exists()
+    assert job.source_count == 1
+    assert job.sources[0].path == job.directory / "sources" / "source-001.xlsx"
     assert store.count() == 1
 
     job.expires_at = datetime.now(UTC) - timedelta(seconds=1)
@@ -33,3 +35,16 @@ def test_unknown_job(tmp_path: Path) -> None:
     store = JobStore(Settings(temp_root=tmp_path / "jobs"))
     with pytest.raises(JobNotFoundError):
         store.get("a" * 32)
+
+
+def test_job_multiple_sources(tmp_path: Path) -> None:
+    store = JobStore(Settings(temp_root=tmp_path / "jobs"))
+    job = store.create(["first.xlsx", "second.xlsx"])
+
+    assert job.source_count == 2
+    assert [source.position for source in job.sources] == [1, 2]
+    assert [source.filename for source in job.sources] == ["first.xlsx", "second.xlsx"]
+    assert job.source_paths == [
+        job.directory / "sources" / "source-001.xlsx",
+        job.directory / "sources" / "source-002.xlsx",
+    ]

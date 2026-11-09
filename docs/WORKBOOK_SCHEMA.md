@@ -1,10 +1,11 @@
 # Workbook Schema
 
-Source fixture: the supported JBR workbook (`JBR_WORKBOOK.xlsx`).
+Source fixtures: the compact `JBR_WORKBOOK.xlsx` and the padded June/July
+workbooks.
 
-This document records the verified contract of the supported JBR workbook. The
-fixture counts and row numbers are **fixture expectations only**. The
-inspector must discover records, dates, and summary rows from every upload.
+This document records the supported contract. The fixture counts and row
+numbers are **fixture expectations only**. The inspector must discover records,
+dates, and summary rows from every upload.
 
 ## Worksheets
 
@@ -51,21 +52,39 @@ no blank or invalid transmission dates in the fixture.
 
 The three rows after the last record are structural:
 
-1. `last_record + 1`: grand total. Label `GRAND TOTAL` appears in column J.
-   Each numeric column uses `=SUM(<col>4:<col>{last_record})`, sometimes with
-   a `+0.01` or `-0.01` rounding adjustment.
+1. `last_record + 1` in the compact variant: grand total. Label `GRAND TOTAL`
+   appears in column J. Each numeric column uses
+   `=SUM(<col>4:<col>{last_record})`, sometimes with a `+0.01` or `-0.01`
+   rounding adjustment.
 2. `last_record + 2`: helper/difference row. Formulas reference the grand total
    row and are not used by the five report sheets.
 3. `last_record + 3`: report-reference row. The five reports read this row.
 
-The report-reference row is a snapshot. It mixes live formulas, static values
-copied from the total row, and intentional zeros. See
-`FORMULA_DEPENDENCY_MAP.md`.
+### Padded variant
+
+The padded variant keeps pre-filled template rows between the last actual
+record and `GRAND TOTAL`. Those rows have no serial/date in columns A/B but may
+contain `NO` and formula values. Totals end at `GRAND TOTAL - 1`, for example
+`=SUM(L4:L392)`. The number of padded rows may differ between workbooks.
+
+The app accepts totals ending at either the last actual record or
+`GRAND TOTAL - 1`, and rewrites them to the filtered last record. Helper and
+reference rows remain `GRAND TOTAL + 1` and `+2`.
+
+The report-reference row is a snapshot. The compact variant mixes live formulas,
+static values copied from the total row, and intentional zeros. The padded
+variant uses formulas for the reference row. See `FORMULA_DEPENDENCY_MAP.md`.
 
 ## Report dependencies
 
-The five report sheets reference only the report-reference row of each input
-sheet. References are single cells, never ranges or data rows.
+The five report sheets normally reference the report-reference row of each
+input sheet. References are single cells, never ranges or data rows. A report
+formula may also reference the input grand-total row; the app remaps both the
+reference row and the grand-total row during filtering. The padded variant's
+`PHIC SUM!C20` references the grand-total row.
+
+Each `ReferenceRowSummary` exposes the report-referenced columns so merge can
+distinguish structural header changes from label-only differences.
 
 Referenced-cell counts in the fixture:
 
@@ -76,9 +95,11 @@ Referenced-cell counts in the fixture:
 | `NHTS'21` | 150 | 49 | 150 | 0 |
 | `LIFETIME '21` | 148 | 40 | 148 | 0 |
 
-The five intentional zeros are `FY241`, `GJ241`, `GK241`, `GL241`, and
-`GM241` on `REGULAR '21`. They correspond to NBB metrics that the report
-intentionally leaves at zero.
+The compact fixture's five intentional zeros are `FY241`, `GJ241`, `GK241`,
+`GL241`, and `GM241` on `REGULAR '21`. They correspond to NBB metrics that the
+report intentionally leaves at zero. The padded variant has no intentional
+zeros; those reference-row cells are formulas. Validation uses the intentional
+zeros reported by the source inspection rather than a hard-coded list.
 
 ## Structural features to preserve
 
@@ -114,6 +135,32 @@ These are present in the fixture and must not be mistaken for requirements:
 - Discover the header row by matching `DATE TRANSMITTED` in column B.
 - Discover the grand total row by the `GRAND TOTAL` label.
 - Derive helper and reference rows as `grand_total + 1` and `grand_total + 2`.
-- Verify every total `SUM` range ends at the discovered last record row.
+- Verify every total `SUM` range ends at the discovered last record row or at `GRAND TOTAL - 1`.
 - Reject the workbook if the data region or summary block cannot be identified.
-- Preserve all nine sheets in both outputs.
+- Preserve all nine sheets in the filtered output.
+
+## Merge compatibility
+
+When multiple workbooks are uploaded together, the first workbook supplies the
+template. Every source must:
+
+- contain exactly the nine expected sheets in the expected order, with no
+  unexpected sheets,
+- use the same header rows, `DATE TRANSMITTED` location, and data start row,
+- keep helper and reference rows at `GRAND TOTAL + 1` and `+2`; the number of
+  padded rows between the last record and `GRAND TOTAL` may differ,
+- have total `SUM` ranges that end at the last record or `GRAND TOTAL - 1`,
+- keep record formulas to same-row relative references only (no absolute row
+  references, cross-row references, or cross-sheet references),
+- keep record data inside the base workbook's supported columns,
+- keep report-referenced header columns identical; label-only differences in
+  non-report-referenced columns are allowed and reported as a warning.
+
+Records from all sources are appended in upload order. Blank separator rows and
+padded template rows are skipped; row order within each sheet is preserved in
+the combined source. The filtered output reorders included rows by
+`DATE TRANSMITTED` ascending, keeps ties stable, and renumbers the display-only
+`NO` column `1..N`.
+Duplicate serial numbers are allowed and are appended as separate records.
+Values outside the base template columns are rejected. Values inside the base
+but outside the first data row's template columns are reported as warnings.

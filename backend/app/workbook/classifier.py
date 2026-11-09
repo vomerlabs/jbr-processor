@@ -8,21 +8,9 @@ from enum import StrEnum
 from app.core.errors import FilterError
 
 
-class FilterMode(StrEnum):
-    INCLUDE_RANGE = "include_range"
-    EXCLUDE_RANGE = "exclude_range"
-
-
-class UndatedPolicy(StrEnum):
-    REQUIRE_REVIEW = "require_review"
-    INCLUDED = "included"
-    EXCLUDED = "excluded"
-    STOP = "stop"
-
-
 class RecordDisposition(StrEnum):
     INCLUDED = "included"
-    EXCLUDED = "excluded"
+    NOT_SELECTED = "not_selected"
     UNDATED = "undated"
 
 
@@ -35,28 +23,9 @@ def classify_record(
     record_date: date | None,
     start_date: date,
     end_date: date,
-    mode: FilterMode,
 ) -> RecordDisposition:
     if record_date is None:
         return RecordDisposition.UNDATED
 
     in_range = start_date <= record_date <= end_date
-
-    if mode == FilterMode.INCLUDE_RANGE:
-        return RecordDisposition.INCLUDED if in_range else RecordDisposition.EXCLUDED
-    if mode == FilterMode.EXCLUDE_RANGE:
-        return RecordDisposition.EXCLUDED if in_range else RecordDisposition.INCLUDED
-
-    raise FilterError("Unsupported filter mode.")
-
-
-def resolve_undated(policy: UndatedPolicy) -> RecordDisposition | None:
-    """Return the destination for undated rows, or ``None`` for review."""
-
-    if policy == UndatedPolicy.REQUIRE_REVIEW:
-        return None
-    if policy == UndatedPolicy.INCLUDED:
-        return RecordDisposition.INCLUDED
-    if policy == UndatedPolicy.EXCLUDED:
-        return RecordDisposition.EXCLUDED
-    return None
+    return RecordDisposition.INCLUDED if in_range else RecordDisposition.NOT_SELECTED

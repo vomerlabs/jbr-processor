@@ -5,32 +5,35 @@
 <section class="card" id="upload-card">
   <h2>Upload the JBR workbook</h2>
   <p class="lead">
-    Choose the supported nine-sheet <span class="mono">.xlsx</span> file. The
-    original upload is never modified.
+    Choose one or more supported nine-sheet <span class="mono">.xlsx</span> files.
+    Multiple workbooks are merged in selection order before filtering. The
+    original uploads are never modified.
   </p>
 
   <form id="upload-form" novalidate>
     <label class="dropzone" id="dropzone" for="file-input">
-      <strong>Drop the workbook here</strong>
+      <strong>Drop one or more workbooks here</strong>
       <span class="hint">
-        or click to choose a file. Accepts .xlsx up to 25 MB. Macros are not
-        supported.
+        or click to choose files. Accepts .xlsx up to 25 MB each, 100 MB total,
+        and 12 files. Macros are not supported.
       </span>
       <input
         id="file-input"
-        name="file"
+        name="files"
         type="file"
+        multiple
         accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
       />
     </label>
 
     <p id="file-meta" class="file-meta" role="status" aria-live="polite"></p>
+    <ul id="file-list" class="file-list"></ul>
 
     <div class="actions">
       <button id="upload-button" class="primary" type="submit" disabled>
         Upload and inspect
       </button>
-      <span class="hint">Inspection may take several seconds.</span>
+      <span class="hint">Inspection may take several seconds; merged uploads take longer.</span>
     </div>
   </form>
 

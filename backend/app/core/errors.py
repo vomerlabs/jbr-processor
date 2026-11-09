@@ -50,11 +50,6 @@ class FilterError(AppError):
     status_code = 422
 
 
-class UndatedRecordsError(AppError):
-    code = "undated_records"
-    status_code = 422
-
-
 class JobNotFoundError(AppError):
     code = "job_not_found"
     status_code = 404

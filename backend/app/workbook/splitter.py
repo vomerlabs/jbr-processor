@@ -1,4 +1,4 @@
-"""Build independent included and excluded workbooks."""
+"""Build the filtered workbook from selected input rows."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-from app.core.errors import UndatedRecordsError, WorkbookStructureError
+from app.core.errors import WorkbookStructureError
 from app.schemas.workbook import InputSheetSummary, WorkbookInspection
 from app.workbook.external_links import count_external_link_parts, strip_external_links
 from app.workbook.formula_rewriter import repair_report_formulas
@@ -21,7 +21,7 @@ from app.workbook.row_rebuilder import (
     snapshot_row,
     write_row_snapshot,
 )
-from app.workbook.schema import INPUT_SHEETS
+from app.workbook.schema import INPUT_SHEETS, NO_COLUMN
 from app.workbook.split_plan import SplitPlan
 
 # Reference snapshots are rounded to two decimals. A half-cent tolerance keeps
@@ -32,7 +32,6 @@ REFERENCE_TOLERANCE = 0.011
 @dataclass
 class SheetBuildResult:
     sheet: str
-    kind: str
     selected_rows: list[int]
     data_start_row: int
     data_end_row: int
@@ -47,18 +46,11 @@ class SheetBuildResult:
 
 @dataclass
 class OutputBuildResult:
-    kind: str
     path: Path
     sheets: list[SheetBuildResult] = field(default_factory=list)
     report_formula_rewrites: int = 0
     external_replacements: int = 0
     external_link_parts_removed: int = 0
-
-
-@dataclass
-class SplitBuildResult:
-    included: OutputBuildResult
-    excluded: OutputBuildResult
 
 
 def _number(value: object) -> float:
@@ -113,14 +105,28 @@ def _reference_overrides(
     return overrides, dynamic, intentional_zero, preserved
 
 
-def rebuild_input_sheet(
+@dataclass
+class SheetRebuildResult:
+    data_end_row: int
+    grand_total_row: int
+    helper_row: int
+    reference_row: int
+    cleared_cells: int
+    dynamic_reference_cells: int
+    intentional_zero_cells: int
+    preserved_static_cells: int
+
+
+def rebuild_sheet_from_snapshots(
     workbook: Workbook,
     values_workbook: Workbook,
     summary: InputSheetSummary,
-    selected_rows: list[int],
+    snapshots: list[RowSnapshot],
     *,
-    kind: str,
-) -> SheetBuildResult:
+    renumber_no: bool = False,
+) -> SheetRebuildResult:
+    """Rebuild one input sheet from pre-collected row snapshots."""
+
     worksheet = workbook[summary.name]
     values_worksheet = values_workbook[summary.name]
 
@@ -129,10 +135,6 @@ def rebuild_input_sheet(
     cells_by_row = index_cells(worksheet)
     data_start = summary.data_start_row
 
-    selected_snapshots = [
-        snapshot_row(worksheet, row, cells_by_row.get(row, []))
-        for row in selected_rows
-    ]
     total_snapshot = snapshot_row(
         worksheet, summary.grand_total_row, cells_by_row.get(summary.grand_total_row, [])
     )
@@ -143,7 +145,7 @@ def rebuild_input_sheet(
         worksheet, summary.reference_row, cells_by_row.get(summary.reference_row, [])
     )
 
-    new_last = data_start + len(selected_snapshots) - 1
+    new_last = data_start + len(snapshots) - 1
     new_total = new_last + 1
     new_helper = new_last + 2
     new_reference = new_last + 3
@@ -159,19 +161,23 @@ def rebuild_input_sheet(
 
     row_map = {
         summary.data_end_row: new_last,
+        summary.grand_total_row - 1: new_last,
         summary.grand_total_row: new_total,
         summary.helper_row: new_helper,
         summary.reference_row: new_reference,
     }
 
-    for offset, snapshot in enumerate(selected_snapshots):
+    for offset, snapshot in enumerate(snapshots):
         target_row = data_start + offset
         write_row_snapshot(
             worksheet,
             snapshot,
             target_row,
             translate_from=snapshot.row,
+            value_overrides={NO_COLUMN: offset + 1} if renumber_no else None,
         )
+        if renumber_no:
+            worksheet.cell(row=target_row, column=NO_COLUMN).value = offset + 1
 
     total_overrides: dict[int, object] = {}
     if new_last < data_start:
@@ -202,11 +208,7 @@ def rebuild_input_sheet(
     worksheet.auto_filter.ref = f"A1:{last_column}{new_reference}"
     worksheet.freeze_panes = "L4"
 
-    return SheetBuildResult(
-        sheet=summary.name,
-        kind=kind,
-        selected_rows=selected_rows,
-        data_start_row=data_start,
+    return SheetRebuildResult(
         data_end_row=new_last,
         grand_total_row=new_total,
         helper_row=new_helper,
@@ -218,37 +220,69 @@ def rebuild_input_sheet(
     )
 
 
+def rebuild_input_sheet(
+    workbook: Workbook,
+    values_workbook: Workbook,
+    summary: InputSheetSummary,
+    selected_rows: list[int],
+    *,
+    renumber_no: bool = False,
+) -> SheetBuildResult:
+    worksheet = workbook[summary.name]
+    cells_by_row = index_cells(worksheet)
+    snapshots = [
+        snapshot_row(worksheet, row, cells_by_row.get(row, []))
+        for row in selected_rows
+    ]
+    rebuilt = rebuild_sheet_from_snapshots(
+        workbook,
+        values_workbook,
+        summary,
+        snapshots,
+        renumber_no=renumber_no,
+    )
+    return SheetBuildResult(
+        sheet=summary.name,
+        selected_rows=selected_rows,
+        data_start_row=summary.data_start_row,
+        data_end_row=rebuilt.data_end_row,
+        grand_total_row=rebuilt.grand_total_row,
+        helper_row=rebuilt.helper_row,
+        reference_row=rebuilt.reference_row,
+        cleared_cells=rebuilt.cleared_cells,
+        dynamic_reference_cells=rebuilt.dynamic_reference_cells,
+        intentional_zero_cells=rebuilt.intentional_zero_cells,
+        preserved_static_cells=rebuilt.preserved_static_cells,
+    )
+
 def _build_output(
     source_path: Path,
     values_workbook: Workbook,
     inspection: WorkbookInspection,
     plan: SplitPlan,
     output_path: Path,
-    *,
-    kind: str,
-    rows_attribute: str,
 ) -> OutputBuildResult:
     workbook = load_workbook_safe(source_path, data_only=False)
     try:
         summaries = {summary.name: summary for summary in inspection.input_sheets}
-        result = OutputBuildResult(kind=kind, path=output_path)
+        result = OutputBuildResult(path=output_path)
 
         for sheet_name in INPUT_SHEETS:
             sheet_plan = plan.sheet(sheet_name)
-            selected_rows = getattr(sheet_plan, rows_attribute)
             result.sheets.append(
                 rebuild_input_sheet(
                     workbook,
                     values_workbook,
                     summaries[sheet_name],
-                    selected_rows,
-                    kind=kind,
+                    sheet_plan.included_rows,
+                    renumber_no=True,
                 )
             )
 
         old_to_new_rows = {
             sheet.sheet: {
                 summaries[sheet.sheet].reference_row: sheet.reference_row,
+                summaries[sheet.sheet].grand_total_row: sheet.grand_total_row,
             }
             for sheet in result.sheets
         }
@@ -276,42 +310,23 @@ def _build_output(
         workbook.close()
 
 
-def build_split_workbooks(
+def build_filtered_workbook(
     source_path: Path,
     inspection: WorkbookInspection,
     plan: SplitPlan,
     output_dir: Path,
-) -> SplitBuildResult:
-    """Create the included and excluded workbooks from two independent copies."""
-
-    if plan.requires_review:
-        raise UndatedRecordsError(
-            "Undated or invalid records require an explicit disposition before "
-            "processing."
-        )
+) -> OutputBuildResult:
+    """Create the single filtered workbook from an independent copy."""
 
     output_dir.mkdir(parents=True, exist_ok=True)
     values_workbook = load_workbook_safe(source_path, data_only=True)
     try:
-        included = _build_output(
+        return _build_output(
             source_path,
             values_workbook,
             inspection,
             plan,
             output_dir / "included.xlsx",
-            kind="included",
-            rows_attribute="included_rows",
-        )
-        excluded = _build_output(
-            source_path,
-            values_workbook,
-            inspection,
-            plan,
-            output_dir / "excluded.xlsx",
-            kind="excluded",
-            rows_attribute="excluded_rows",
         )
     finally:
         values_workbook.close()
-
-    return SplitBuildResult(included=included, excluded=excluded)

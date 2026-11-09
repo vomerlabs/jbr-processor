@@ -35,6 +35,7 @@ class InputSheetSummary(BaseModel):
     undated: int = 0
     invalid_dates: int = 0
     total_range_mismatches: int = 0
+    unexpected_column_values: int = 0
 
 
 class ReferenceRowSummary(BaseModel):
@@ -43,6 +44,7 @@ class ReferenceRowSummary(BaseModel):
     referenced_cells: int
     formula_cells: int
     dynamic_cells: int
+    referenced_columns: list[str] = Field(default_factory=list)
     intentional_zero_cells: list[str] = Field(default_factory=list)
     static_other_cells: list[str] = Field(default_factory=list)
 

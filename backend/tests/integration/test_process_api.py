@@ -39,10 +39,8 @@ def test_process_endpoint_one_day(
     response = client.post(
         f"/api/v1/jobs/{job_id}/process",
         json={
-            "mode": "include_range",
             "start_date": "2026-09-01",
             "end_date": "2026-09-01",
-            "undated_policy": "require_review",
         },
     )
     assert response.status_code == 202, response.text
@@ -68,43 +66,74 @@ def test_process_endpoint_one_day(
     assert summary["totals"] == {
         "original": 1_188,
         "included": 47,
-        "excluded": 1_141,
+        "not_selected": 1_141,
         "undated": 0,
         "invalid": 0,
     }
-    assert summary["included"]["external_link_parts_removed"] == 4
-    assert summary["excluded"]["external_link_parts_removed"] == 4
-    assert summary["included"]["injected_cells"] > 0
+    assert summary["output"]["external_link_parts_removed"] == 4
+    assert summary["output"]["injected_cells"] > 0
 
-    assert sha256_file(settings.temp_root / job_id / "source.xlsx") == sha256_file(
-        reference_workbook_path
-    )
+    assert sha256_file(
+        settings.temp_root / job_id / "sources" / "source-001.xlsx"
+    ) == sha256_file(reference_workbook_path)
 
     included_path = settings.temp_root / job_id / "outputs" / "included.xlsx"
     excluded_path = settings.temp_root / job_id / "outputs" / "excluded.xlsx"
     assert included_path.exists()
-    assert excluded_path.exists()
+    assert not excluded_path.exists()
 
-    for kind in ("included", "excluded"):
-        response = client.get(f"/api/v1/jobs/{job_id}/downloads/{kind}")
-        assert response.status_code == 200, response.text
-        assert response.headers["content-type"].startswith(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-        assert "attachment" in response.headers["content-disposition"]
-        assert kind in response.headers["content-disposition"]
-        assert len(response.content) > 10_000
+    response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert "attachment" in response.headers["content-disposition"]
+    assert "filtered" in response.headers["content-disposition"]
+    assert len(response.content) > 10_000
 
-        downloaded = tmp_path / f"{kind}.xlsx"
-        downloaded.write_bytes(response.content)
-        workbook = openpyxl.load_workbook(downloaded, data_only=True)
-        try:
-            assert workbook["PHIC SUM"]["C10"].value is not None
-            assert workbook["CONSO SUM"]["C80"].value == workbook["NBB SUM"][
-                "C91"
-            ].value
-        finally:
-            workbook.close()
+    downloaded = tmp_path / "included.xlsx"
+    downloaded.write_bytes(response.content)
+    workbook = openpyxl.load_workbook(downloaded, data_only=True)
+    try:
+        assert workbook["PHIC SUM"]["C10"].value is not None
+        assert workbook["CONSO SUM"]["C80"].value == workbook["NBB SUM"][
+            "C91"
+        ].value
+    finally:
+        workbook.close()
+
+    response = client.get(f"/api/v1/jobs/{job_id}/downloads/excluded")
+    assert response.status_code == 404
+
+    # A completed job can be reprocessed with a different date range.
+    second_payload = {
+        "start_date": "2026-09-02",
+        "end_date": "2026-09-02",
+    }
+    preview = client.post(
+        f"/api/v1/jobs/{job_id}/preview", json=second_payload
+    ).json()
+    response = client.post(f"/api/v1/jobs/{job_id}/process", json=second_payload)
+    assert response.status_code == 202, response.text
+
+    deadline = time.time() + 240
+    second_status = None
+    while time.time() < deadline:
+        second_status = client.get(f"/api/v1/jobs/{job_id}/status").json()
+        if second_status["status"] in {
+            "completed",
+            "validation_failed",
+            "failed",
+        }:
+            break
+        time.sleep(1)
+
+    assert second_status is not None
+    assert second_status["status"] == "completed", second_status
+    assert second_status["process_summary"]["totals"] == preview["totals"]
+
+    response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
+    assert response.status_code == 200
 
 
 @pytest.mark.skipif(

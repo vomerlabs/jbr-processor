@@ -1,6 +1,6 @@
 # Validation Rules
 
-Validation is a release gate. Downloads are enabled only when all critical
+Validation is a release gate. The download is enabled only when all critical
 checks pass.
 
 ## Structural checks
@@ -22,108 +22,108 @@ checks pass.
 For each input sheet:
 
 ```text
-original dated records = included dated records + excluded dated records
+original records = included records + not-selected records + undated records
 ```
+
+`not-selected` means dated records outside the range. `undated` means blank or
+unparseable dates. Undated records are always omitted from the output; `invalid`
+is a subset of `undated`.
 
 Additional checks:
 
-- Undated rows are assigned according to the confirmed policy and never
-  duplicated.
-- No record appears in both outputs.
-- Every eligible record appears exactly once.
+- Undated rows are never included and never duplicated.
+- No record is in more than one of included, not selected, or undated.
+- Every eligible record appears exactly once in the filtered output.
 - Original relative row order is preserved.
 - Preview counts match output counts.
 - Each record has a stable source identity (source row index plus normalized
   key values).
-- The original uploaded workbook checksum is unchanged.
+- The effective source workbook checksum is unchanged.
+- For merged jobs, every uploaded source checksum is unchanged and the combined
+  records match the concatenated source records in upload order.
 
 ## Reference-row checks
 
 - Dynamic reference cells point at the output's total row.
-- The five intentional NBB zeros on `REGULAR '21` remain zero:
-  `FY241`, `GJ241`, `GK241`, `GL241`, `GM241` (positions shift with the new
-  reference row).
+- Intentional zeros reported by the source inspection remain zero. The compact
+  fixture reports `FY241`, `GJ241`, `GK241`, `GL241`, and `GM241` on
+  `REGULAR '21`; the padded variant reports none.
 - No reference-row cell is classified as unresolved.
-- Report formulas reference only the output's reference row.
+- Report formulas reference only the output's reference row or grand-total row;
+  both are remapped during filtering.
 
 ## Numeric checks
 
-- Recalculate input totals independently and compare with the grand total row.
-- Recalculate additive report metrics where possible.
-- For each dynamic metric, compare included plus excluded against the original.
-- Preserve intentional zeros and the known non-additive cells.
+- Recalculate input totals independently and compare with the grand total row
+  for plain `SUM` total columns.
+- When the filter selects every record, compare all numeric report values
+  against the source within the configured tolerance.
 - Scan cached values for `#REF!`, `#VALUE!`, `#NAME?`, `#DIV/0!`, and `#N/A`.
-- Compare the full-range output against the original cached report values.
+- Partial-range report values are not numerically reconciled against the
+  source, because the excluded/complement workbook is no longer produced.
 
 ### Implemented automated checks
 
-The validator runs these checks against both outputs:
-
-- `source_unchanged` — the original upload checksum is unchanged.
-- `package_integrity` — both files are valid XLSX packages with no external-link
+- `source_unchanged` — the effective/combined source checksum is unchanged.
+- `uploaded_sources_unchanged` — every original upload checksum is unchanged
+  (merged jobs).
+- `merge_integrity` — combined records match the uploaded sources in order
+  (merged jobs).
+- `package_integrity` — the output is a valid XLSX package with no external-link
   parts.
 - `sheet_structure` — all nine sheets exist in the original order.
 - `input_structure` — header, record boundary, total, helper, and reference rows
   are correctly positioned.
-- `total_formulas` — total ranges use the output's record boundary.
-- `reference_rows` — reference-row cells point at the new total row; the five
-  intentional NBB zeros are preserved.
-- `report_references` — no report formula points at an old reference row or an
-  external workbook.
-- `record_partition` — every source record is assigned exactly once.
-- `record_reconciliation` — output records match source rows by fingerprint and
-  order.
+- `total_formulas` — total ranges use the output's record boundary, including
+  padded-source totals rewritten from `GRAND TOTAL - 1`.
+- `reference_rows` — reference-row cells point at the new total row; source-
+  reported intentional zeros are preserved.
+- `report_references` — no report formula points at an old reference row,
+  old grand-total row, or external workbook.
+- `record_partition` — every record is included, not selected, or undated exactly
+  once; the three sets are disjoint and cover the original.
+- `record_reconciliation` — output records match the selected source rows by
+  fingerprint and order.
 - `report_formula_errors` — no error values or missing cached results in the five
   report sheets.
 - `input_formula_errors` — warning-only scan of input sheets.
-- `numeric_reconciliation` — additive report cells reconcile.
+- `included_totals` — plain `SUM` total columns match the sum of included
+  record values.
+- `full_range_identity` — when the filter selects every record, numeric report
+  values match the source.
 - `report_print_layout` — report print areas and page setup are preserved.
 - `report_merge_layout` — warning-only merged-cell comparison.
 - `report_dimension_layout` — warning-only column-width and row-height comparison.
 
-## Additive numeric reconciliation
+## Input total reconciliation
 
-Not every report cell is additive. The validator builds the additive set from
-report formulas:
+For each total cell whose formula is exactly
+`=SUM(<col>4:<col><last>)`, the validator sums the cached values of the included
+data rows in that column and compares the result with the cached total. The
+tolerance is `JBR_VALIDATION_NUMERIC_TOLERANCE` (default `0.1`). Adjusted totals
+such as `=SUM(...)+0.01` are covered by the range check but not this numeric
+check.
 
-- formulas built only from `SUM`, `+`, and `-`,
-- inputs that are input reference-row cells or other additive report cells,
-- no non-zero numeric constants,
-- no multiplication, division, exponentiation, percentages, or other functions.
+## Full-range identity
 
-In the supported fixture this yields 761 additive report cells. The validator
-checks:
-
-```text
-included_value + excluded_value ≈ original_value
-```
-
-within the configured tolerance (default `0.1`). The largest observed difference
-for the fixture is under `0.05`. Non-additive static, ratio, conditional, and
-percentage cells are excluded rather than guessed.
+When `included_total == original_total` and `not_selected_total == 0`, every
+numeric report cell in the filtered output is compared with the source. This
+preserves the old full-range regression guarantee. For partial filters, no
+equivalent source comparison is possible without the excluded workbook.
 
 ## Record fingerprints
 
-Fingerprints hash non-formula cell values only. Numeric values are normalized to
-six decimal places because openpyxl can round-trip floats with tiny
-representation differences. Output fingerprints are compared to the source
-fingerprints in original order for every sheet and every output.
+Fingerprints hash non-formula cell values only and ignore the display-only `NO`
+column, which is renumbered in the filtered output. Numeric values are
+normalized to six decimal places because openpyxl can round-trip floats with
+tiny representation differences. Output fingerprints are compared to the source
+fingerprints in original order for every sheet.
 
 ## Download gate
 
-Downloads are enabled only when the report status is `pass` or `warning`.
+The download is enabled only when the report status is `pass` or `warning`.
 Critical failures set the job to `validation_failed`; processing errors set it to
-`failed`. Both block downloads and expose only privacy-safe details.
-
-## Full-range identity test
-
-Process the earliest through latest date across the entire fixture. The five
-report sheets must match the original cached values within `0.05`. The tolerance
-is required because LibreOffice and Excel round intermediate values slightly
-differently; the largest observed difference in the fixture is under `0.05`
-and most cells match exactly. This proves that filtering logic, reference-row
-normalization, report repair, and recalculation do not change baseline
-behavior.
+`failed`. Both block the download and expose only privacy-safe details.
 
 ## Formula checks
 
@@ -131,7 +131,8 @@ behavior.
 - Total ranges use the output's data boundary.
 - Helper formulas reference the output's total row.
 - The 12 NBB cells are internal.
-- `CONSO SUM!C80` is `'NBB SUM'!C91`.
+- `CONSO SUM!C80` is `'NBB SUM'!C<TOTAL PACKAGE row>` (`C91` compact,
+  `C93` padded).
 - Report sheets contain the expected number of formula cells.
 - No stale reference to a previous reference row remains.
 
@@ -150,15 +151,11 @@ These checks catch structural print-layout regressions. PDF/image rendering and
 page-count comparison remain part of final user acceptance testing with Microsoft
 Excel and LibreOffice.
 
-A workbook that passes formula checks but materially changes report
-presentation is not fully validated.
-
 ## Outcomes
 
-- **Pass:** all critical checks pass; downloads enabled.
-- **Warning:** non-critical issue; show details and apply the documented
-  policy.
-- **Fail:** critical check fails; downloads blocked.
+- **Pass:** all critical checks pass; download enabled.
+- **Warning:** non-critical issue; show details and apply the documented policy.
+- **Fail:** critical check fails; download blocked.
 
 ## Privacy checks
 

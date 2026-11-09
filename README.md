@@ -1,9 +1,13 @@
 # JBR Workbook Processor
 
 Workbook-aware processing for the JBR Excel template. The application accepts
-the supported `.xlsx` workbook, lets the user split records by
-`DATE TRANSMITTED`, and produces included and excluded workbooks that retain all
-nine sheets, report layout, and calculation behavior.
+one or more supported `.xlsx` workbooks, merges multiple uploads in selection
+order, lets the user filter records by `DATE TRANSMITTED`, and produces one
+filtered workbook that retains all nine sheets, the report layout, and the
+calculation behavior.
+
+To extract another date range, reprocess the same job with different dates. The
+excluded/complement workbook is not produced.
 
 This repository contains the backend, workbook processing engine, validation
 gates, and Astro frontend. Deployment and user acceptance testing remain.
@@ -13,12 +17,14 @@ gates, and Astro frontend. Deployment and user acceptance testing remain.
 - Phase 0: workbook contract, formula dependency map, external-reference map,
   validation rules.
 - Phase 1: upload validation, read-only inspector, job storage, inspection API.
-- Phase 2: split planning, preview counts, row-rebuild and output generation.
+- Phase 2: filter planning, preview counts, row-rebuild and filtered output
+  generation.
 - Phase 3: report reference repair, external-link replacement, LibreOffice
   recalculation, cached-value injection, asynchronous process endpoint.
 - Phase 4: validation gates, job completion states, protected downloads.
 - Phase 5: Astro frontend for upload, inspection, preview, processing,
-  validation, and downloads.
+  validation, and download.
+- Phase 6: merged multi-workbook upload and single filtered output.
 - Later phases: deployment and user acceptance testing.
 
 ## Quick start
@@ -29,6 +35,9 @@ gates, and Astro frontend. Deployment and user acceptance testing remain.
 - Node.js 22 or newer
 - LibreOffice with `soffice` on `PATH`
 - The supported JBR workbook at `reference/JBR_WORKBOOK.xlsx`
+
+LibreOffice is required for processing and for multi-workbook uploads, because
+the merged source is recalculated before inspection.
 
 ### One-time setup
 
@@ -70,24 +79,39 @@ a different frontend origin, set that variable and restart the backend.
 
 ### Browser workflow
 
-1. Upload the workbook.
-2. Review the inspection: sheets, counts, date coverage, and warnings.
-3. Choose include or exclude mode and the start/end dates. Boundaries are
-   inclusive.
-4. Preview the included and excluded counts.
-5. Confirm and process the workbooks.
+1. Upload one workbook, or select several workbooks to merge.
+2. Review the inspection: sources, sheets, counts, date coverage, and warnings.
+3. Choose the inclusive start and end dates.
+4. Preview the included and not-selected counts; undated/invalid rows are counted and omitted.
+5. Confirm and process the filtered workbook.
 6. Wait for validation to finish.
-7. Download the included and excluded workbooks.
+7. Download the filtered workbook.
+8. To extract another range, process the job again with different dates.
 
-Processing uses LibreOffice and may take one to two minutes. Downloads are
+Multiple uploads are merged in selection order. The first workbook supplies the
+template, headers, report sheets, formatting, and print settings. Duplicate
+records are appended as separate records; they are never silently removed.
+Records with a blank or unparseable `DATE TRANSMITTED` are counted as undated
+or invalid and omitted automatically; there is no disposition step. Filtered
+rows are sorted by `DATE TRANSMITTED` ascending, and the `NO` column is
+renumbered `1..N` in each input sheet.
+
+Processing uses LibreOffice and may take a minute or two. Merged uploads take
+longer because the combined source is recalculated during upload. Downloads are
 available only when the job is `completed` and validation passes or returns
 warnings.
 
 ### API-only quick start
 
 ```bash
-# Upload
+# Single workbook upload
 curl -s -F "file=@reference/JBR_WORKBOOK.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+  http://localhost:8000/api/v1/workbooks
+
+# Multiple workbook upload (merged in order)
+curl -s \
+  -F "files=@first.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
+  -F "files=@second.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
   http://localhost:8000/api/v1/workbooks
 
 # Use the returned job_id
@@ -95,19 +119,20 @@ JOB=your-job-id
 
 curl -s -X POST "http://localhost:8000/api/v1/jobs/$JOB/preview" \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"include_range","start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","undated_policy":"require_review"}'
+  -d '{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}'
 
 curl -s -X POST "http://localhost:8000/api/v1/jobs/$JOB/process" \
   -H 'Content-Type: application/json' \
-  -d '{"mode":"include_range","start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD","undated_policy":"require_review"}'
+  -d '{"start_date":"YYYY-MM-DD","end_date":"YYYY-MM-DD"}'
 
 curl -s "http://localhost:8000/api/v1/jobs/$JOB/status"
 
 curl -OJ "http://localhost:8000/api/v1/jobs/$JOB/downloads/included"
-curl -OJ "http://localhost:8000/api/v1/jobs/$JOB/downloads/excluded"
 ```
 
-Replace `YYYY-MM-DD` with dates from the inspection result.
+Replace `YYYY-MM-DD` with dates from the inspection result. The single remaining
+download is the filtered workbook. To extract a different range, call preview
+and process again with different dates.
 
 ### Tests
 
@@ -146,7 +171,8 @@ must never be committed.
 | CORS error | Set `JBR_FRONTEND_ORIGIN` to the exact frontend origin and restart the backend. |
 | `soffice` not found | Install LibreOffice or set `JBR_LO_BINARY`. |
 | Port conflict | Change the backend port and `PUBLIC_API_BASE_URL`, then restart both. |
-| Upload rejected | Use `.xlsx` (not `.xlsm`) and stay under the size limit. |
+| Upload rejected | Use `.xlsx` (not `.xlsm`) and stay under the per-file and total size limits. |
+| Multi-upload rejected | Use at most 12 files, 25 MB each, and 100 MB total by default. |
 | Job expired | Upload again; default retention is 4 hours. |
 | Temporary files | Stored under `JBR_TEMP_ROOT` (`/tmp/jbr-processor` by default). |
 
@@ -165,54 +191,106 @@ npm run start
 
 The frontend uses:
 
-- `/` for upload and inspection.
-- `/jobs/{job_id}` for inspection, preview, processing, validation, and
-  downloads.
+- `/` for upload, merge selection, and inspection.
+- `/jobs/{job_id}` for inspection, source summaries, date filter, preview,
+  processing, validation, and the filtered download.
 
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/health` | Service readiness |
-| `POST` | `/api/v1/workbooks` | Upload and inspect an `.xlsx` |
-| `GET` | `/api/v1/jobs/{job_id}` | Inspection result and job status |
+| `POST` | `/api/v1/workbooks` | Upload one or more `.xlsx` workbooks and inspect them |
+| `GET` | `/api/v1/jobs/{job_id}` | Inspection result, source summaries, and job status |
 | `GET` | `/api/v1/jobs/{job_id}/status` | Lightweight status |
-| `POST` | `/api/v1/jobs/{job_id}/preview` | Included/excluded/undated counts |
+| `POST` | `/api/v1/jobs/{job_id}/preview` | Included/not-selected/undated counts |
 | `POST` | `/api/v1/jobs/{job_id}/process` | Start asynchronous processing |
-| `GET` | `/api/v1/jobs/{job_id}/downloads/included` | Download the included workbook |
-| `GET` | `/api/v1/jobs/{job_id}/downloads/excluded` | Download the excluded workbook |
+| `GET` | `/api/v1/jobs/{job_id}/downloads/included` | Download the filtered workbook |
 
-See **Quick start** for a complete preview/process request example.
+The upload endpoint accepts a repeated `files` field. The legacy single `file`
+field remains supported. The preview and process endpoints accept the same body:
 
-The process endpoint accepts the same body and returns `202` with status
-`processing`. Poll `/api/v1/jobs/{job_id}/status` until `completed`,
-`validation_failed`, or `failed`.
+```json
+{
+  "start_date": "YYYY-MM-DD",
+  "end_date": "YYYY-MM-DD"
+}
+```
+
+There is no filter mode: the date range is always an inclusive include filter.
+Records with a blank or unparseable `DATE TRANSMITTED` are counted as
+undated/invalid and omitted from the filtered workbook.
+The process endpoint returns `202` with status `processing`. Poll
+`/api/v1/jobs/{job_id}/status` until `completed`, `validation_failed`, or
+`failed`.
 
 A job becomes `completed` only when validation passes (or produces non-critical
-warnings). Downloads are blocked for every other state. `validation_failed`
-means the outputs were produced but at least one critical check failed.
+warnings). The download is blocked for every other state. `validation_failed`
+means the output was produced but at least one critical check failed.
+
+### Merge behavior
+
+- Files are merged in upload order; per-sheet row order is preserved.
+- The first workbook supplies the template. Sources may use the compact or
+  padded nine-sheet variant.
+- Padded totals ending at `GRAND TOTAL - 1` are accepted and rewritten to the
+  filtered last record.
+- The number of padded rows may differ between sources.
+- Report-referenced headers must match. Label-only differences in non-report
+  columns are allowed and reported as a warning.
+- Records are appended. There is no deduplication.
+- Values outside the template columns are reported as warnings. A source
+  workbook is still rejected if it has data outside the first workbook's
+  columns, because that data would otherwise be lost.
+- The combined source is recalculated before inspection, so multi-file upload
+  requires LibreOffice.
+- Single-file upload bypasses the merge step.
+- The combined source and all uploads expire with the job.
 
 ### Validation
 
 The validation report is included in `GET /api/v1/jobs/{job_id}` and the status
 endpoint. It contains:
 
-- structural checks for both outputs,
-- record fingerprint reconciliation against the source,
+- structural checks for the filtered output,
+- record fingerprint reconciliation against the combined source,
 - formula-error and cached-value checks,
-- additive numeric reconciliation for report cells,
+- input total reconciliation for plain `SUM` total columns,
+- full-range report identity when the filter selects every record,
 - report print-layout and merged-cell checks,
-- external-link and package-integrity checks.
+- external-link and package-integrity checks,
+- for merged jobs, source checksum and combined-record integrity checks.
+
+Partial-range report values are not numerically reconciled against the source,
+because the excluded/complement workbook is no longer produced. They are still
+checked structurally, for formula errors, and for correct reference rows.
 
 Validation messages contain sheet names, cell addresses, counts, and
 differences only. They never include cell values or filesystem paths.
+
+### Template notes
+
+The compact fixture is `reference/JBR_WORKBOOK.xlsx`. The June/July fixtures use
+the padded variant, where actual records end before `GRAND TOTAL` and pre-filled
+template rows continue to the row above it. Their headers differ in some
+provider-specific columns (`ROYMED` vs `PIMA`); because those columns are not
+referenced by the five reports, the merge keeps the first workbook's labels and
+reports a warning. The compact fixture has a stray value at `REGULAR '21!NM96`,
+which is reported as a warning. If a workbook contains values outside the first
+workbook's columns, the merge rejects that source because the data cannot be
+represented in the base template.
 
 ### Downloads
 
 Downloads are protected by the unguessable job ID and are available only after
 validation passes. Responses use the XLSX content type and a generated
-`Content-Disposition` filename based on the original upload name and selected
-date range.
+`Content-Disposition` filename based on the first upload name, the combined
+source count, and the selected date range. For example:
+
+```text
+JBR_WORKBOOK_filtered_2026-09-01_2026-09-30.xlsx
+JBR_WORKBOOK_combined_3_workbooks_filtered_2026-09-01_2026-09-30.xlsx
+```
 
 ## Configuration
 
@@ -221,8 +299,10 @@ All settings use the `JBR_` environment prefix.
 | Variable | Default | Purpose |
 |---|---|---|
 | `JBR_TEMP_ROOT` | `/tmp/jbr-processor` | Ephemeral job directory root |
-| `JBR_MAX_UPLOAD_MB` | `25` | Maximum upload size |
-| `JBR_MAX_ZIP_UNCOMPRESSED_MB` | `250` | ZIP-bomb guard |
+| `JBR_MAX_UPLOAD_MB` | `25` | Maximum size per upload |
+| `JBR_MAX_TOTAL_UPLOAD_MB` | `100` | Maximum combined upload size |
+| `JBR_MAX_MERGE_FILES` | `12` | Maximum files in one merged upload |
+| `JBR_MAX_ZIP_UNCOMPRESSED_MB` | `250` | ZIP-bomb guard per workbook |
 | `JBR_MAX_ZIP_ENTRIES` | `2000` | ZIP entry-count guard |
 | `JBR_JOB_TTL_HOURS` | `4` | Temporary file retention |
 | `JBR_CLEANUP_INTERVAL_SECONDS` | `300` | Expired-job sweep interval |
@@ -230,7 +310,7 @@ All settings use the `JBR_` environment prefix.
 | `JBR_LOG_LEVEL` | `INFO` | Log level |
 | `JBR_LO_BINARY` | `soffice` | LibreOffice executable |
 | `JBR_LO_TIMEOUT_SECONDS` | `300` | Recalculation timeout |
-| `JBR_VALIDATION_NUMERIC_TOLERANCE` | `0.1` | Additive reconciliation tolerance |
+| `JBR_VALIDATION_NUMERIC_TOLERANCE` | `0.1` | Input-total and full-range numeric tolerance |
 
 ## Privacy
 
