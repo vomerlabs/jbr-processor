@@ -74,7 +74,7 @@ def test_included_totals_reconciles() -> None:
         preserved_static_cells=0,
     )
 
-    check = _included_totals(formulas, values, [build], 0.1)
+    check = _included_totals({"REGULAR '21": [12]}, values, [build], 0.1)
     assert check.status == ValidationCheckStatus.PASS
 
 
@@ -105,7 +105,7 @@ def test_included_totals_detects_mismatch() -> None:
         preserved_static_cells=0,
     )
 
-    check = _included_totals(formulas, values, [build], 0.1)
+    check = _included_totals({"REGULAR '21": [12]}, values, [build], 0.1)
     assert check.status == ValidationCheckStatus.FAIL
 
 

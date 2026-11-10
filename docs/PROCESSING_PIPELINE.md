@@ -48,6 +48,30 @@ The combined source is recalculated with LibreOffice before inspection because
 inspection and processing rely on current cached report values. Single-file
 uploads skip the merge stage.
 
+Inspection is a read-only streaming pass. It builds a compact per-record index
+(row, parsed transmission date, ICD-10 codes) used by preview and processing, so
+those endpoints do not reload the workbook just to evaluate filters.
+
+Merge snapshots one input sheet at a time and retains only record fingerprints
+for post-save verification. Validation uses those stored fingerprints for the
+merged-record integrity check instead of reopening every uploaded source.
+
+## Memory behavior
+
+The final output still requires one full openpyxl workbook copy to preserve
+styles, print settings, and defined names. The pipeline avoids additional full
+copies:
+
+- cached-value injection reads formulas and values in read-only mode;
+- reference-row normalization uses inspection metadata rather than a data-only
+  workbook load;
+- combined-source verification streams rows and formula values;
+- validation collects report coordinates and total columns, closes the formula
+  workbook, and then loads the value-only copy.
+
+Phase logs include duration and peak RSS so the dominant cost can be identified
+per workbook.
+
 ## Why values are injected
 
 A direct LibreOffice save is not used as the delivered file. In testing,

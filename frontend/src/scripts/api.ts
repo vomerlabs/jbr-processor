@@ -66,6 +66,7 @@ export interface ReferenceRowSummary {
   referenced_cells: number;
   formula_cells: number;
   dynamic_cells: number;
+  dynamic_static_cells?: string[];
   intentional_zero_cells: string[];
   static_other_cells: string[];
 }

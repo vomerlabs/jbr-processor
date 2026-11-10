@@ -48,7 +48,8 @@ Additional checks:
   key values).
 - The effective source workbook checksum is unchanged.
 - For merged jobs, every uploaded source checksum is unchanged and the combined
-  records match the concatenated source records in upload order.
+  records match the per-record fingerprints captured during merge in upload
+  order.
 
 ## Reference-row checks
 

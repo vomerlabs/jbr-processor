@@ -15,6 +15,7 @@ from app.core.security import new_job_id, validate_job_id
 from app.schemas.job import JobStatus
 from app.schemas.validation import ValidationReport
 from app.schemas.workbook import WorkbookInspection
+from app.workbook.records import WorkbookRecordIndex
 from app.workbook.sources import SourceWorkbook
 
 
@@ -30,6 +31,8 @@ class Job:
     sources: list[SourceWorkbook] = field(default_factory=list)
     combined_path: Path | None = None
     inspection: WorkbookInspection | None = None
+    record_index: WorkbookRecordIndex | None = None
+    merge_fingerprints: dict[str, list[str]] | None = None
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
     start_date: str | None = None

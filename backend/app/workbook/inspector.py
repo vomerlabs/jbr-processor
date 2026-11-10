@@ -113,8 +113,11 @@ def _count_total_range_mismatches(
 
 def _template_last_column(worksheet: Worksheet, data_start_row: int) -> int:
     last_column = 0
+    # ``Worksheet.max_column`` scans the sparse cell store on every access.
+    # Read it once instead of once per row.
+    max_column = worksheet.max_column
     for row in range(1, data_start_row + 1):
-        for column in range(1, worksheet.max_column + 1):
+        for column in range(1, max_column + 1):
             if worksheet.cell(row=row, column=column).value not in (None, ""):
                 last_column = max(last_column, column)
     return last_column
@@ -128,8 +131,11 @@ def _count_unexpected_column_values(
 ) -> tuple[int, list[str]]:
     count = 0
     coordinates: list[str] = []
+    # Reading ``max_column`` inside the row loop is quadratic: openpyxl
+    # recomputes it by scanning every materialized cell each time.
+    max_column = worksheet.max_column
     for row in range(data_start_row, data_end_row + 1):
-        for column in range(template_last_column + 1, worksheet.max_column + 1):
+        for column in range(template_last_column + 1, max_column + 1):
             if worksheet.cell(row=row, column=column).value not in (None, ""):
                 count += 1
                 if len(coordinates) < 10:
@@ -158,6 +164,7 @@ def _classify_reference_row(
 
     formula_cells = 0
     dynamic_cells = 0
+    dynamic_static_cells: list[str] = []
     intentional_zero: list[str] = []
     static_other: list[str] = []
 
@@ -176,6 +183,7 @@ def _classify_reference_row(
         # tolerance keeps 23207.93 (snapshot) equal to 23207.925 (total).
         if abs(static_value - total_value) <= 0.011:
             dynamic_cells += 1
+            dynamic_static_cells.append(cell)
         elif static_value == 0 and total_value != 0:
             intentional_zero.append(cell)
         else:
@@ -188,6 +196,7 @@ def _classify_reference_row(
         formula_cells=formula_cells,
         dynamic_cells=dynamic_cells,
         referenced_columns=sorted({cell_column(cell) for cell in ref_cells}),
+        dynamic_static_cells=dynamic_static_cells,
         intentional_zero_cells=intentional_zero,
         static_other_cells=static_other,
     )

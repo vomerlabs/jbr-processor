@@ -14,7 +14,11 @@ from app.schemas.processing import (
 )
 from app.workbook.classifier import validate_range
 from app.workbook.io import load_workbook_safe
-from app.workbook.split_plan import build_split_plan, validate_selected_codes
+from app.workbook.split_plan import (
+    build_split_plan,
+    build_split_plan_from_index,
+    validate_selected_codes,
+)
 
 router = APIRouter(prefix="/jobs", tags=["processing"])
 
@@ -35,20 +39,31 @@ async def preview_job(
         job.inspection, payload.icd10_codes
     )
 
-    workbook = await run_in_threadpool(
-        load_workbook_safe, job.source_path, data_only=False
-    )
+    workbook = None
     try:
-        plan = await run_in_threadpool(
-            build_split_plan,
-            workbook,
-            job.inspection,
-            start_date=payload.start_date,
-            end_date=payload.end_date,
-            selected_codes=selected_codes,
-        )
+        if job.record_index is not None:
+            plan = build_split_plan_from_index(
+                job.record_index,
+                job.inspection,
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                selected_codes=selected_codes,
+            )
+        else:
+            workbook = await run_in_threadpool(
+                load_workbook_safe, job.source_path, data_only=False
+            )
+            plan = await run_in_threadpool(
+                build_split_plan,
+                workbook,
+                job.inspection,
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                selected_codes=selected_codes,
+            )
     finally:
-        await run_in_threadpool(workbook.close)
+        if workbook is not None:
+            await run_in_threadpool(workbook.close)
 
     sheets = [
         SheetPreview(

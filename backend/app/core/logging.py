@@ -15,9 +15,12 @@ from typing import Any
 _SAFE_FIELDS = (
     "job_id",
     "stage",
+    "phase",
     "sheet",
     "count",
     "duration_ms",
+    "peak_rss_mb",
+    "child_peak_rss_mb",
     "status",
     "mode",
     "error_type",

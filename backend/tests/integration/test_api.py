@@ -235,3 +235,34 @@ def test_legacy_undated_policy_field_is_ignored(real_job) -> None:
     )
     assert response.status_code == 200, response.text
     assert "undated_policy" not in response.json()
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_preview_uses_record_index(
+    client,
+    reference_workbook_path: Path,
+    monkeypatch,
+) -> None:
+    with reference_workbook_path.open("rb") as handle:
+        response = client.post(
+            "/api/v1/workbooks",
+            files={"file": ("workbook.xlsx", handle, XLSX_CONTENT_TYPE)},
+        )
+    assert response.status_code == 202, response.text
+    job_id = response.json()["job_id"]
+
+    import app.api.preview as preview_api
+
+    def _unexpected(*args, **kwargs):
+        raise AssertionError("preview must not load the workbook when an index exists")
+
+    monkeypatch.setattr(preview_api, "load_workbook_safe", _unexpected)
+    monkeypatch.setattr(preview_api, "build_split_plan", _unexpected)
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={"start_date": "2026-09-01", "end_date": "2026-09-30"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["totals"]["original"] == 1_188

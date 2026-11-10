@@ -13,6 +13,11 @@ uploaded, the backend merges them into one combined source before filtering.
   combined input sheets.
 - The combined source is recalculated with LibreOffice, inspected, and then used
   for preview and processing.
+- Snapshots are collected one input sheet at a time and discarded after that
+  sheet is rebuilt. Per-record fingerprints are retained so validation can
+  verify the combined records without reopening every source.
+- The base workbook's reference-row classification is reused, so merge does not
+  load a second data-only copy of the first workbook.
 - ICD-10 codes are re-extracted from column C of the combined records, so the
   filter list is the union of the uploaded sources.
 - The job produces one filtered workbook. To extract another subset,

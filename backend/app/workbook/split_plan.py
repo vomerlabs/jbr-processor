@@ -9,7 +9,7 @@ from datetime import date
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-from app.core.errors import FilterError
+from app.core.errors import FilterError, WorkbookStructureError
 from app.schemas.workbook import WorkbookInspection
 from app.workbook.classifier import (
     RecordDisposition,
@@ -22,6 +22,7 @@ from app.workbook.icd10 import (
     normalize_selected_codes,
     parse_codes,
 )
+from app.workbook.records import WorkbookRecordIndex
 from app.workbook.schema import DATE_COLUMN, ICD10_COLUMN, INPUT_SHEETS
 
 
@@ -207,6 +208,77 @@ def build_split_plan(
 
             sheet_plan.included_rows.append(row)
             included_dates[row] = parsed.value
+
+        sheet_plan.included_rows.sort(
+            key=lambda row: (included_dates[row], row)
+        )
+        plan.sheets.append(sheet_plan)
+
+    return plan
+
+
+def build_split_plan_from_index(
+    index: WorkbookRecordIndex,
+    inspection: WorkbookInspection,
+    *,
+    start_date: date,
+    end_date: date,
+    selected_codes: Iterable[str] | None = None,
+) -> SplitPlan:
+    """Build the same plan from the compact record index.
+
+    The result is identical to :func:`build_split_plan` for the same workbook
+    and filters; no workbook load is required.
+    """
+
+    validate_range(start_date, end_date)
+    normalized_codes = validate_selected_codes(inspection, selected_codes)
+    selected_set = frozenset(normalized_codes)
+
+    plan = SplitPlan(
+        start_date=start_date,
+        end_date=end_date,
+        selected_codes=normalized_codes,
+    )
+
+    for sheet_name in INPUT_SHEETS:
+        if sheet_name not in index.sheets:
+            raise WorkbookStructureError(
+                f"The record index is missing sheet '{sheet_name}'."
+            )
+        sheet_index = index.sheet(sheet_name)
+        sheet_plan = SheetSplitPlan(sheet=sheet_name)
+        included_dates: dict[int, date] = {}
+
+        for record in sheet_index.records:
+            row = record.row
+            sheet_plan.original_rows.append(row)
+
+            if record.parsed_date is None:
+                sheet_plan.undated_rows.append(row)
+                if record.invalid_date:
+                    sheet_plan.invalid_rows.append(row)
+                continue
+
+            disposition = classify_record(
+                record.parsed_date, start_date, end_date
+            )
+            if disposition != RecordDisposition.INCLUDED:
+                sheet_plan.not_selected_rows.append(row)
+                continue
+
+            if selected_set:
+                codes = set(record.codes)
+                if not codes:
+                    sheet_plan.uncoded_rows.append(row)
+                    sheet_plan.code_excluded_rows.append(row)
+                    continue
+                if not codes & selected_set:
+                    sheet_plan.code_excluded_rows.append(row)
+                    continue
+
+            sheet_plan.included_rows.append(row)
+            included_dates[row] = record.parsed_date
 
         sheet_plan.included_rows.sort(
             key=lambda row: (included_dates[row], row)

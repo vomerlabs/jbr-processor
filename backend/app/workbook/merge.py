@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import os
 import shutil
 from collections import Counter
@@ -17,32 +18,46 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from app.core.config import Settings
 from app.core.errors import ProcessingError, WorkbookStructureError
+from app.core.perf import phase_timer
 from app.core.security import validate_xlsx_package
-from app.schemas.workbook import InputSheetSummary, WorkbookInspection
+from app.schemas.workbook import (
+    InputSheetSummary,
+    ReferenceRowSummary,
+    WorkbookInspection,
+)
 from app.workbook.external_links import count_external_link_parts, strip_external_links
 from app.workbook.formula_rewriter import repair_report_formulas
-from app.workbook.inspector import inspect_workbook
+from app.workbook.inspector_stream import inspect_workbook_stream
 from app.workbook.io import load_workbook_safe
 from app.workbook.libreoffice import inject_cached_values, recalculate_workbook
+from app.workbook.records import WorkbookRecordIndex
 from app.workbook.row_rebuilder import (
     CELL_REFERENCE_RE,
     CellSnapshot,
     RowSnapshot,
+    index_cells,
     snapshot_row,
 )
-from app.workbook.schema import EXPECTED_SHEETS, INPUT_SHEETS
+from app.workbook.schema import (
+    EXPECTED_SHEETS,
+    INPUT_SHEETS,
+    NO_COLUMN,
+)
 from app.workbook.sources import SourceWorkbook
 from app.workbook.split_plan import row_has_record
 from app.workbook.splitter import rebuild_sheet_from_snapshots
 
 MAX_DATA_ROWS = 1_048_570
 ERROR_PREFIXES = ("#",)
+logger = logging.getLogger(__name__)
 
 
 @dataclass
 class MergeResult:
     path: Path
     inspection: WorkbookInspection
+    record_index: WorkbookRecordIndex
+    merge_fingerprints: dict[str, list[str]]
     warnings: list[str]
 
 
@@ -196,9 +211,11 @@ def _assert_translatable_formulas(
 
 
 def _template_prototype(
-    worksheet: Worksheet, data_start_row: int
+    worksheet: Worksheet,
+    data_start_row: int,
+    cells: list,
 ) -> tuple[RowSnapshot, CellSnapshot]:
-    prototype = snapshot_row(worksheet, data_start_row)
+    prototype = snapshot_row(worksheet, data_start_row, cells)
     default_cell = CellSnapshot(
         column=1,
         value=None,
@@ -246,26 +263,31 @@ def _apply_template_style(
     )
 
 
-def _snapshot_records(
+def _snapshot_sheet(
     base_workbook: Workbook,
+    source_workbooks: dict[int, Workbook],
     sources: list[SourceWorkbook],
-) -> tuple[dict[str, list[RowSnapshot]], int, list[str]]:
-    snapshots: dict[str, list[RowSnapshot]] = {sheet: [] for sheet in INPUT_SHEETS}
+    sheet_name: str,
+    base_summary: InputSheetSummary,
+    report_columns: set[str],
+) -> tuple[list[RowSnapshot], int, list[str]]:
+    """Snapshot one input sheet from every source.
+
+    Returning one sheet at a time keeps only a single sheet of row snapshots
+    alive during the rebuild, instead of holding every sheet from every source
+    at once.
+    """
+
+    snapshots: list[RowSnapshot] = []
     serial_counts: Counter[tuple[str, str]] = Counter()
     warnings: list[str] = []
-    base_inspection = sources[0].inspection
-    assert base_inspection is not None
-    base_summaries = {summary.name: summary for summary in base_inspection.input_sheets}
-    base_reference_columns = {
-        summary.sheet: {column.upper() for column in summary.referenced_columns}
-        for summary in base_inspection.reference_rows
-    }
-
-    prototypes: dict[str, tuple[RowSnapshot, CellSnapshot]] = {}
-    for sheet_name in INPUT_SHEETS:
-        prototypes[sheet_name] = _template_prototype(
-            base_workbook[sheet_name], base_summaries[sheet_name].data_start_row
-        )
+    base_worksheet = base_workbook[sheet_name]
+    base_cells = index_cells(base_worksheet)
+    prototype, default_cell = _template_prototype(
+        base_worksheet,
+        base_summary.data_start_row,
+        base_cells.get(base_summary.data_start_row, []),
+    )
 
     for source in sources:
         if source.inspection is None:
@@ -275,46 +297,45 @@ def _snapshot_records(
         workbook = (
             base_workbook
             if source.position == 1
-            else load_workbook_safe(source.path, data_only=False)
+            else source_workbooks[source.position]
         )
-        try:
-            for sheet_name in INPUT_SHEETS:
-                summary = _summary_for(source.inspection, sheet_name)
-                base_summary = base_summaries[sheet_name]
-                if source.position != 1:
-                    warnings.extend(
-                        _validate_headers_and_columns(
-                            base_workbook[sheet_name],
-                            workbook[sheet_name],
-                            base_summary,
-                            summary,
-                            source,
-                            base_reference_columns.get(sheet_name, set()),
-                        )
-                    )
+        source_worksheet = workbook[sheet_name]
+        summary = _summary_for(source.inspection, sheet_name)
+        if source.position != 1:
+            warnings.extend(
+                _validate_headers_and_columns(
+                    base_worksheet,
+                    source_worksheet,
+                    base_summary,
+                    summary,
+                    source,
+                    report_columns,
+                )
+            )
 
-                prototype, default_cell = prototypes[sheet_name]
-                for row in range(summary.data_start_row, summary.data_end_row + 1):
-                    if not row_has_record(workbook[sheet_name], row):
-                        continue
-                    snapshot = snapshot_row(workbook[sheet_name], row)
-                    _assert_translatable_formulas(snapshot, sheet_name, source)
-                    serial_value = next(
-                        (cell.value for cell in snapshot.cells if cell.column == 1),
-                        None,
-                    )
-                    if serial_value not in (None, ""):
-                        serial_counts[(sheet_name, str(serial_value))] += 1
-                    if source.position != 1:
-                        snapshot = _apply_template_style(
-                            snapshot, prototype, default_cell
-                        )
-                    snapshots[sheet_name].append(snapshot)
-        finally:
+        row_cells = index_cells(source_worksheet)
+        for row in range(summary.data_start_row, summary.data_end_row + 1):
+            if not row_has_record(source_worksheet, row):
+                continue
+            snapshot = snapshot_row(
+                source_worksheet, row, row_cells.get(row, [])
+            )
+            _assert_translatable_formulas(snapshot, sheet_name, source)
+            serial_value = next(
+                (cell.value for cell in snapshot.cells if cell.column == 1),
+                None,
+            )
+            if serial_value not in (None, ""):
+                serial_counts[(sheet_name, str(serial_value))] += 1
             if source.position != 1:
-                workbook.close()
+                snapshot = _apply_template_style(
+                    snapshot, prototype, default_cell
+                )
+            snapshots.append(snapshot)
 
-    duplicates = sum(count - 1 for count in serial_counts.values() if count > 1)
+    duplicates = sum(
+        count - 1 for count in serial_counts.values() if count > 1
+    )
     return snapshots, duplicates, warnings
 
 
@@ -335,6 +356,10 @@ def _normalise_value(value: object) -> str:
 def _fingerprint_snapshot(snapshot: RowSnapshot) -> str:
     parts: list[str] = []
     for cell in snapshot.cells:
+        if cell.column == NO_COLUMN:
+            # The display-only NO column is renumbered in filtered output and
+            # is intentionally excluded from validator fingerprints too.
+            continue
         value = cell.value
         if isinstance(value, str) and value.startswith("="):
             continue
@@ -345,55 +370,100 @@ def _fingerprint_snapshot(snapshot: RowSnapshot) -> str:
 
 
 def _verify_combined(
-    base_workbook: Workbook,
-    snapshots: dict[str, list[RowSnapshot]],
+    expected_fingerprints: dict[str, list[str]],
     inspection: WorkbookInspection,
     output_path: Path,
 ) -> None:
     summaries = {summary.name: summary for summary in inspection.input_sheets}
-    for sheet_name in INPUT_SHEETS:
-        summary = summaries[sheet_name]
-        expected_count = len(snapshots[sheet_name])
-        if summary.records != expected_count:
-            raise ProcessingError(
-                f"The combined workbook has an unexpected record count on "
-                f"sheet '{sheet_name}'."
-            )
-        if summary.data_end_row != summary.data_start_row + expected_count - 1:
-            raise ProcessingError(
-                f"The combined workbook has an unexpected data boundary on "
-                f"sheet '{sheet_name}'."
-            )
-        expected = [_fingerprint_snapshot(snapshot) for snapshot in snapshots[sheet_name]]
-        actual = [
-            _fingerprint_snapshot(
-                snapshot_row(base_workbook[sheet_name], row)
-            )
-            for row in range(
-                summary.data_start_row, summary.data_end_row + 1
-            )
-        ]
-        if actual != expected:
-            raise ProcessingError(
-                f"The combined workbook records do not match on sheet '{sheet_name}'."
-            )
+    report_formulas: dict[str, set[str]] = {}
 
-    values = load_workbook_safe(output_path, data_only=True)
+    workbook = load_workbook_safe(output_path, data_only=False, read_only=True)
     try:
         for sheet_name in INPUT_SHEETS:
-            for cell in values[sheet_name]._cells.values():
-                if isinstance(cell.value, str) and cell.value.startswith(ERROR_PREFIXES):
-                    raise ProcessingError(
-                        f"The combined workbook contains a formula error on "
-                        f"sheet '{sheet_name}'."
+            summary = summaries[sheet_name]
+            expected = expected_fingerprints[sheet_name]
+            expected_count = len(expected)
+            if summary.records != expected_count:
+                raise ProcessingError(
+                    f"The combined workbook has an unexpected record count on "
+                    f"sheet '{sheet_name}'."
+                )
+            if (
+                expected_count
+                and summary.data_end_row
+                != summary.data_start_row + expected_count - 1
+            ):
+                raise ProcessingError(
+                    f"The combined workbook has an unexpected data boundary on "
+                    f"sheet '{sheet_name}'."
+                )
+            actual: list[str] = []
+            worksheet = workbook[sheet_name]
+            if expected_count:
+                for row in worksheet.iter_rows(
+                    min_row=summary.data_start_row,
+                    max_row=summary.data_end_row,
+                ):
+                    parts: list[str] = []
+                    for column, cell in enumerate(row, start=1):
+                        if column == NO_COLUMN:
+                            continue
+                        value = cell.value
+                        if value is None:
+                            continue
+                        if isinstance(value, str) and value.startswith("="):
+                            continue
+                        parts.append(f"{column}:{_normalise_value(value)}")
+                    actual.append(
+                        hashlib.sha256(
+                            "\x1f".join(parts).encode("utf-8")
+                        ).hexdigest()
                     )
+            if actual != expected:
+                raise ProcessingError(
+                    f"The combined workbook records do not match on sheet "
+                    f"'{sheet_name}'."
+                )
+
         for sheet_name in inspection.expected_sheets:
             if sheet_name in INPUT_SHEETS:
                 continue
-            for cell in base_workbook[sheet_name]._cells.values():
-                if not (isinstance(cell.value, str) and cell.value.startswith("=")):
-                    continue
-                value = values[sheet_name][cell.coordinate].value
+            worksheet = workbook[sheet_name]
+            coordinates: set[str] = set()
+            for row_number, row in enumerate(worksheet.iter_rows(), start=1):
+                for column, cell in enumerate(row, start=1):
+                    value = cell.value
+                    if isinstance(value, str) and value.startswith("="):
+                        coordinates.add(
+                            f"{get_column_letter(column)}{row_number}"
+                        )
+            report_formulas[sheet_name] = coordinates
+    finally:
+        workbook.close()
+
+    values = load_workbook_safe(output_path, data_only=True, read_only=True)
+    try:
+        for sheet_name in INPUT_SHEETS:
+            for row in values[sheet_name].iter_rows():
+                for cell in row:
+                    if isinstance(cell.value, str) and cell.value.startswith(
+                        ERROR_PREFIXES
+                    ):
+                        raise ProcessingError(
+                            f"The combined workbook contains a formula error on "
+                            f"sheet '{sheet_name}'."
+                        )
+
+        for sheet_name, coordinates in report_formulas.items():
+            found: dict[str, object] = {}
+            worksheet = values[sheet_name]
+            for row_number, row in enumerate(worksheet.iter_rows(), start=1):
+                for column, cell in enumerate(row, start=1):
+                    coordinate = f"{get_column_letter(column)}{row_number}"
+                    if coordinate in coordinates:
+                        found[coordinate] = cell.value
+            for coordinate in coordinates:
+                value = found.get(coordinate)
                 if value is None:
                     raise ProcessingError(
                         f"The combined workbook is missing a cached value on "
@@ -408,6 +478,44 @@ def _verify_combined(
         values.close()
 
 
+def _retarget_reference_rows(
+    rows: list[ReferenceRowSummary],
+    summaries: dict[str, InputSheetSummary],
+) -> list[ReferenceRowSummary]:
+    """Move base reference coordinates onto the rebuilt reference rows."""
+
+    def move(coordinate: str, new_row: int) -> str:
+        column = "".join(
+            character for character in coordinate if character.isalpha()
+        )
+        return f"{column}{new_row}"
+
+    retargeted: list[ReferenceRowSummary] = []
+    for row in rows:
+        summary = summaries.get(row.sheet)
+        if summary is None:
+            retargeted.append(row)
+            continue
+        new_row = summary.reference_row
+        retargeted.append(
+            row.model_copy(
+                update={
+                    "reference_row": new_row,
+                    "dynamic_static_cells": [
+                        move(cell, new_row) for cell in row.dynamic_static_cells
+                    ],
+                    "intentional_zero_cells": [
+                        move(cell, new_row) for cell in row.intentional_zero_cells
+                    ],
+                    "static_other_cells": [
+                        move(cell, new_row) for cell in row.static_other_cells
+                    ],
+                }
+            )
+        )
+    return retargeted
+
+
 def merge_workbooks(
     sources: list[SourceWorkbook],
     output_path: Path,
@@ -417,6 +525,7 @@ def merge_workbooks(
     settings: Settings,
     lo_binary: str = "soffice",
     lo_timeout_seconds: int = 300,
+    job_id: str | None = None,
 ) -> MergeResult:
     """Build and recalculate one combined workbook from the uploaded sources."""
 
@@ -427,35 +536,60 @@ def merge_workbooks(
     base_inspection = sources[0].inspection
     assert base_inspection is not None
     base_summaries = {summary.name: summary for summary in base_inspection.input_sheets}
+    reference_summaries = {
+        summary.sheet: summary for summary in base_inspection.reference_rows
+    }
+    base_reference_columns = {
+        summary.sheet: {
+            column.upper() for column in summary.referenced_columns
+        }
+        for summary in base_inspection.reference_rows
+    }
 
+    extra_workbooks = {
+        source.position: load_workbook_safe(source.path, data_only=False)
+        for source in sources[1:]
+    }
     formula_workbook = load_workbook_safe(sources[0].path, data_only=False)
-    values_workbook = load_workbook_safe(sources[0].path, data_only=True)
+    expected_fingerprints: dict[str, list[str]] = {}
+    duplicates = 0
+    header_warnings: list[str] = []
     try:
-        snapshots, duplicates, header_warnings = _snapshot_records(
-            formula_workbook, sources
-        )
-
         old_to_new_rows: dict[str, dict[int, int]] = {}
         reference_rows: dict[str, int] = {}
         for sheet_name in INPUT_SHEETS:
             base_summary = base_summaries[sheet_name]
-            combined = snapshots[sheet_name]
-            if len(combined) > MAX_DATA_ROWS:
+            snapshots, sheet_duplicates, sheet_warnings = _snapshot_sheet(
+                formula_workbook,
+                extra_workbooks,
+                sources,
+                sheet_name,
+                base_summary,
+                base_reference_columns.get(sheet_name, set()),
+            )
+            duplicates += sheet_duplicates
+            header_warnings.extend(sheet_warnings)
+            if len(snapshots) > MAX_DATA_ROWS:
                 raise WorkbookStructureError(
                     f"Sheet '{sheet_name}' would exceed the supported record limit "
                     "after merging."
                 )
+            expected_fingerprints[sheet_name] = [
+                _fingerprint_snapshot(snapshot) for snapshot in snapshots
+            ]
             rebuilt = rebuild_sheet_from_snapshots(
                 formula_workbook,
-                values_workbook,
+                None,
                 base_summary,
-                combined,
+                snapshots,
+                reference_summary=reference_summaries.get(sheet_name),
             )
             old_to_new_rows[sheet_name] = {
                 base_summary.reference_row: rebuilt.reference_row,
                 base_summary.grand_total_row: rebuilt.grand_total_row,
             }
             reference_rows[sheet_name] = rebuilt.reference_row
+            del snapshots
 
         repair_report_formulas(
             formula_workbook, old_to_new_rows, reference_rows
@@ -467,7 +601,8 @@ def merge_workbooks(
         formula_workbook.save(output_path)
     finally:
         formula_workbook.close()
-        values_workbook.close()
+        for workbook in extra_workbooks.values():
+            workbook.close()
 
     os.chmod(output_path, 0o600)
     strip_external_links(output_path)
@@ -477,32 +612,47 @@ def merge_workbooks(
         )
     validate_xlsx_package(output_path, settings)
 
-    recalculated = recalculate_workbook(
-        output_path,
-        work_dir,
-        profile_root,
-        binary=lo_binary,
-        timeout_seconds=lo_timeout_seconds,
-    )
+    with phase_timer(logger, "merge_recalculate", job_id=job_id):
+        recalculated = recalculate_workbook(
+            output_path,
+            work_dir,
+            profile_root,
+            binary=lo_binary,
+            timeout_seconds=lo_timeout_seconds,
+        )
     try:
-        inject_cached_values(output_path, recalculated)
+        with phase_timer(logger, "merge_inject", job_id=job_id):
+            inject_cached_values(output_path, recalculated)
     finally:
         recalculated.unlink(missing_ok=True)
         shutil.rmtree(recalculated.parent, ignore_errors=True)
         shutil.rmtree(work_dir, ignore_errors=True)
 
-    inspection = inspect_workbook(output_path)
+    with phase_timer(logger, "merge_inspect", job_id=job_id):
+        inspection, record_index = inspect_workbook_stream(
+            output_path,
+            reference_rows_override=_retarget_reference_rows(
+                base_inspection.reference_rows, base_summaries
+            ),
+            load_cached_values=False,
+        )
 
-    verify_workbook = load_workbook_safe(output_path, data_only=False)
-    try:
-        _verify_combined(verify_workbook, snapshots, inspection, output_path)
-    finally:
-        verify_workbook.close()
+    with phase_timer(logger, "merge_verify", job_id=job_id):
+        _verify_combined(expected_fingerprints, inspection, output_path)
 
     warnings: list[str] = list(header_warnings)
+    for warning in base_inspection.warnings:
+        if warning not in warnings:
+            warnings.append(warning)
     if duplicates:
         warnings.append(
             f"{duplicates} duplicate SERIAL # values were appended as separate records."
         )
 
-    return MergeResult(path=output_path, inspection=inspection, warnings=warnings)
+    return MergeResult(
+        path=output_path,
+        inspection=inspection,
+        record_index=record_index,
+        merge_fingerprints=expected_fingerprints,
+        warnings=warnings,
+    )

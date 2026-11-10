@@ -16,13 +16,14 @@ from app.core.errors import (
     UploadValidationError,
 )
 from app.core.logging import log_event
+from app.core.perf import phase_timer
 from app.core.security import (
     sha256_file,
     validate_upload_metadata,
     validate_xlsx_package,
 )
 from app.schemas.job import JobStatus, UploadResponse
-from app.workbook.inspector import inspect_workbook
+from app.workbook.inspector_stream import inspect_workbook_stream
 from app.workbook.merge import merge_workbooks
 
 router = APIRouter(prefix="/workbooks", tags=["workbooks"])
@@ -103,12 +104,22 @@ async def upload_workbooks(
         store.update(job.job_id, status=JobStatus.INSPECTING)
 
         for source in job.sources:
-            inspection = await run_in_threadpool(inspect_workbook, source.path)
+            with phase_timer(
+                logger,
+                "inspect_source",
+                job_id=job.job_id,
+                count=source.position,
+                size_bytes=source.size_bytes,
+            ):
+                inspection, record_index = await run_in_threadpool(
+                    inspect_workbook_stream, source.path
+                )
             if sha256_file(source.path) != source.checksum:
                 raise ProcessingError(
                     f"Workbook {source.position} changed during inspection."
                 )
             source.inspection = inspection
+            source.record_index = record_index
 
         if len(job.sources) == 1:
             source = job.sources[0]
@@ -118,6 +129,7 @@ async def upload_workbooks(
                 status=JobStatus.READY,
                 combined_path=source.path,
                 inspection=source.inspection,
+                record_index=source.record_index,
                 warnings=list(source.inspection.warnings),
             )
             log_event(
@@ -128,16 +140,24 @@ async def upload_workbooks(
                 size_bytes=total_bytes,
             )
         else:
-            merge_result = await run_in_threadpool(
-                merge_workbooks,
-                job.sources,
-                job.directory / "combined.xlsx",
-                job.directory / "merge-work",
-                settings.libreoffice_profile_root,
-                settings=settings,
-                lo_binary=settings.lo_binary,
-                lo_timeout_seconds=settings.lo_timeout_seconds,
-            )
+            with phase_timer(
+                logger,
+                "merge_workbooks",
+                job_id=job.job_id,
+                count=len(job.sources),
+                size_bytes=total_bytes,
+            ):
+                merge_result = await run_in_threadpool(
+                    merge_workbooks,
+                    job.sources,
+                    job.directory / "combined.xlsx",
+                    job.directory / "merge-work",
+                    settings.libreoffice_profile_root,
+                    settings=settings,
+                    lo_binary=settings.lo_binary,
+                    lo_timeout_seconds=settings.lo_timeout_seconds,
+                    job_id=job.job_id,
+                )
             records = sum(
                 summary.records for summary in merge_result.inspection.input_sheets
             )
@@ -146,10 +166,16 @@ async def upload_workbooks(
                 status=JobStatus.READY,
                 combined_path=merge_result.path,
                 inspection=merge_result.inspection,
-                warnings=[
-                    *merge_result.inspection.warnings,
-                    *merge_result.warnings,
-                ],
+                record_index=merge_result.record_index,
+                merge_fingerprints=merge_result.merge_fingerprints,
+                warnings=list(
+                    dict.fromkeys(
+                        [
+                            *merge_result.inspection.warnings,
+                            *merge_result.warnings,
+                        ]
+                    )
+                ),
             )
             log_event(
                 logger,

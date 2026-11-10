@@ -113,6 +113,39 @@ longer because the combined source is recalculated during upload. Downloads are
 available only when the job is `completed` and validation passes or returns
 warnings.
 
+### Performance and memory
+
+Inspection is a read-only streaming pass. It does not materialize the whole
+workbook twice, and it builds a compact record index (row, parsed date,
+ICD-10 codes) for preview and processing. On the 4.2 MB reference workbook this
+reduced inspection from roughly 36 s and 730 MB to roughly 5–7 s and 40–50 MB.
+
+Other phases are kept memory-bounded:
+
+- Preview and plan building use the record index and do not reopen the
+  workbook.
+- Merge snapshots one input sheet at a time instead of holding every sheet from
+  every source; record fingerprints are retained for validation.
+- Cached-value injection reads formulas and values in read-only mode instead of
+  loading two full workbooks.
+- Combined-source verification streams rows and formula values instead of
+  loading the combined workbook twice.
+- Validation collects report coordinates and total columns, then closes the
+  formula workbook before loading the value-only copy.
+
+Structured logs include `phase_completed` events with `duration_ms`,
+`peak_rss_mb`, and `child_peak_rss_mb`. Use these to identify whether
+inspection, merge, LibreOffice recalculation, injection, or validation is the
+dominant cost for a particular workbook.
+
+openpyxl memory scales with the number of cells, not the compressed file size.
+Building the final workbook still requires one full workbook copy, so very
+large workbooks remain memory-heavy. A two-workbook merge additionally holds
+the base workbook and the secondary source workbook while its rows are
+snapshotted. For memory-constrained deployments run the backend with a single
+worker, avoid concurrent uploads/processing, and keep
+`JBR_MAX_TOTAL_UPLOAD_MB` and `JBR_MAX_MERGE_FILES` sized to available RAM.
+
 ### API-only quick start
 
 ```bash

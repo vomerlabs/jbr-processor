@@ -6,8 +6,11 @@ reprocess the job with different dates.
 
 ## Plan
 
-`build_split_plan` reads every record row in the detected data region and
-classifies it:
+`build_split_plan` classifies every record row in the detected data region. For
+jobs created by the upload endpoint, the plan is built from the record index
+extracted during streaming inspection, so preview and processing do not reopen
+the workbook just to read dates and codes. The workbook-based implementation
+remains as a fallback for synthetic or legacy jobs. Both paths classify:
 
 - Dated records use the inclusive start/end range.
 - Matching records are included.
@@ -62,6 +65,10 @@ For each input sheet:
 7. Write the report-reference row at `new_last + 3`.
 
 ## Reference-row normalization
+
+The inspection records which static reference-row cells track the grand total
+and which zeros are intentional. The rebuild uses that metadata directly, so it
+does not need to reload the workbook in data-only mode.
 
 For every reference-row cell:
 

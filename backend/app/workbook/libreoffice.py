@@ -13,8 +13,8 @@ from datetime import date, datetime
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.datetime import to_excel
-from openpyxl.workbook.workbook import Workbook
 
 from app.core.errors import ProcessingError
 from app.workbook.io import load_workbook_safe
@@ -87,20 +87,46 @@ def inject_cached_values(target_path: Path, recalculated_path: Path) -> int:
     settings; only the cached ``<v>`` values are replaced.
     """
 
-    formula_workbook: Workbook = load_workbook_safe(target_path, data_only=False)
-    value_workbook: Workbook = load_workbook_safe(recalculated_path, data_only=True)
-
+    # Read-only workbooks stream cells instead of materializing every cell and
+    # style. Injection only needs formula coordinates and their recalculated
+    # values, so full workbook copies would waste seconds and gigabytes.
+    formula_workbook = load_workbook_safe(
+        target_path, data_only=False, read_only=True
+    )
+    formula_coordinates: dict[str, set[str]] = {}
     try:
-        values_by_sheet: dict[str, dict[str, object]] = {}
         for worksheet in formula_workbook.worksheets:
-            value_worksheet = value_workbook[worksheet.title]
-            values: dict[str, object] = {}
-            for cell in worksheet._cells.values():
-                if isinstance(cell.value, str) and cell.value.startswith("="):
-                    values[cell.coordinate] = value_worksheet[cell.coordinate].value
-            values_by_sheet[worksheet.title] = values
+            formula_coordinates[worksheet.title] = {
+                cell.coordinate
+                for row in worksheet.iter_rows()
+                for cell in row
+                if isinstance(cell.value, str) and cell.value.startswith("=")
+            }
     finally:
         formula_workbook.close()
+
+    value_workbook = load_workbook_safe(
+        recalculated_path, data_only=True, read_only=True
+    )
+    values_by_sheet: dict[str, dict[str, object]] = {}
+    try:
+        for worksheet in value_workbook.worksheets:
+            coordinates = formula_coordinates.get(worksheet.title, set())
+            values: dict[str, object] = {}
+            if coordinates:
+                for row_number, row in enumerate(
+                    worksheet.iter_rows(), start=1
+                ):
+                    for column_number, cell in enumerate(row, start=1):
+                        coordinate = (
+                            f"{get_column_letter(column_number)}{row_number}"
+                        )
+                        if coordinate in coordinates:
+                            values[coordinate] = cell.value
+                for coordinate in coordinates:
+                    values.setdefault(coordinate, None)
+            values_by_sheet[worksheet.title] = values
+    finally:
         value_workbook.close()
 
     parts = _sheet_parts(target_path)

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.schemas.workbook import WorkbookInspection
+from app.workbook.records import WorkbookRecordIndex
 
 
 @dataclass
@@ -18,3 +19,4 @@ class SourceWorkbook:
     size_bytes: int = 0
     checksum: str = ""
     inspection: WorkbookInspection | None = None
+    record_index: WorkbookRecordIndex | None = None

@@ -498,24 +498,64 @@ def _code_filter_consistency(
     )
 
 
+def _collect_value_requirements(
+    output: Workbook,
+    build_sheets: list[SheetBuildResult],
+) -> tuple[dict[str, list[tuple[str, bool]]], dict[str, list[int]]]:
+    """Collect report coordinates and total columns before closing the output.
+
+    This lets the value-only workbook be loaded after the formula workbook is
+    closed, keeping only one full copy of the output alive at a time.
+    """
+
+    report_cells: dict[str, list[tuple[str, bool]]] = {}
+    for sheet_name in REPORT_SHEETS:
+        cells: list[tuple[str, bool]] = []
+        for cell in output[sheet_name]._cells.values():
+            is_formula = isinstance(cell.value, str) and cell.value.startswith("=")
+            cells.append((cell.coordinate, is_formula))
+        report_cells[sheet_name] = cells
+
+    total_columns: dict[str, list[int]] = {}
+    for build in build_sheets:
+        worksheet = output[build.sheet]
+        columns: list[int] = []
+        for column in range(1, worksheet.max_column + 1):
+            formula = worksheet.cell(
+                row=build.grand_total_row, column=column
+            ).value
+            if not isinstance(formula, str):
+                continue
+            match = SUM_TOTAL_RE.fullmatch(formula)
+            if not match:
+                continue
+            start_col, start_row, end_col, end_row = match.groups()
+            if (
+                start_col.upper() == end_col.upper()
+                and int(start_row) == build.data_start_row
+                and int(end_row) == build.data_end_row
+            ):
+                columns.append(column)
+        total_columns[build.sheet] = columns
+
+    return report_cells, total_columns
+
+
 def _formula_errors(
-    formulas: Workbook,
+    report_cells: dict[str, list[tuple[str, bool]]],
     values: Workbook,
 ) -> tuple[ValidationCheck, ValidationCheck]:
     report_errors: list[str] = []
     input_errors: list[str] = []
     missing_cached = 0
 
-    for sheet_name in REPORT_SHEETS:
-        for cell in formulas[sheet_name]._cells.values():
-            value = values[sheet_name][cell.coordinate].value
+    for sheet_name, cells in report_cells.items():
+        value_worksheet = values[sheet_name]
+        for coordinate, is_formula in cells:
+            value = value_worksheet[coordinate].value
             if isinstance(value, str) and value.startswith("#"):
-                report_errors.append(f"{sheet_name}!{cell.coordinate}")
-            if (
-                isinstance(cell.value, str)
-                and cell.value.startswith("=")
-                and value is None
-            ):
+                report_errors.append(f"{sheet_name}!{coordinate}")
+            if is_formula and value is None:
                 missing_cached += 1
 
     for sheet_name in INPUT_SHEETS:
@@ -549,7 +589,7 @@ def _formula_errors(
 
 
 def _included_totals(
-    output: Workbook,
+    total_columns: dict[str, list[int]],
     output_values: Workbook,
     build_sheets: list[SheetBuildResult],
     tolerance: float,
@@ -559,23 +599,8 @@ def _included_totals(
     max_difference = 0.0
 
     for build in build_sheets:
-        formulas = output[build.sheet]
         values = output_values[build.sheet]
-        for column in range(1, formulas.max_column + 1):
-            total_cell = formulas.cell(row=build.grand_total_row, column=column)
-            formula = total_cell.value
-            if not isinstance(formula, str):
-                continue
-            match = SUM_TOTAL_RE.fullmatch(formula)
-            if not match:
-                continue
-            start_col, start_row, end_col, end_row = match.groups()
-            if (
-                start_col.upper() != end_col.upper()
-                or int(start_row) != build.data_start_row
-                or int(end_row) != build.data_end_row
-            ):
-                continue
+        for column in total_columns.get(build.sheet, []):
             total_value = values.cell(
                 row=build.grand_total_row, column=column
             ).value
@@ -680,6 +705,7 @@ def _merge_integrity(
     sources: list[SourceWorkbook],
     combined: Workbook,
     inspection: WorkbookInspection,
+    expected_fingerprints: dict[str, list[str]] | None = None,
 ) -> ValidationCheck:
     problems: list[str] = []
     compared = 0
@@ -702,35 +728,49 @@ def _merge_integrity(
         ]
         for sheet in INPUT_SHEETS
     }
-    expected_by_sheet: dict[str, list[str]] = {sheet: [] for sheet in INPUT_SHEETS}
 
-    for source in sources:
-        if source.inspection is None:
-            problems.append(f"source {source.position}: missing inspection")
-            continue
-        source_summaries = {
-            summary.name: summary for summary in source.inspection.input_sheets
-        }
-        workbook = load_workbook_safe(source.path, data_only=False)
-        try:
-            for sheet_name in INPUT_SHEETS:
-                summary = source_summaries.get(sheet_name)
-                if summary is None:
-                    problems.append(f"source {source.position}: missing sheet")
-                    continue
-                indices = index_cells(workbook[sheet_name])
-                for row in range(summary.data_start_row, summary.data_end_row + 1):
-                    if not row_has_record(workbook[sheet_name], row):
+    if expected_fingerprints is not None:
+        expected_by_sheet = expected_fingerprints
+    else:
+        expected_by_sheet = {sheet: [] for sheet in INPUT_SHEETS}
+        for source in sources:
+            if source.inspection is None:
+                problems.append(f"source {source.position}: missing inspection")
+                continue
+            source_summaries = {
+                summary.name
+                for summary in source.inspection.input_sheets
+            }
+            workbook = load_workbook_safe(source.path, data_only=False)
+            try:
+                for sheet_name in INPUT_SHEETS:
+                    if sheet_name not in source_summaries:
+                        problems.append(
+                            f"source {source.position}: missing sheet"
+                        )
                         continue
-                    expected_by_sheet[sheet_name].append(
-                        _fingerprint(workbook[sheet_name], row, indices)
+                    summary = next(
+                        item
+                        for item in source.inspection.input_sheets
+                        if item.name == sheet_name
                     )
-        finally:
-            workbook.close()
+                    indices = index_cells(workbook[sheet_name])
+                    for row in range(
+                        summary.data_start_row, summary.data_end_row + 1
+                    ):
+                        if not row_has_record(workbook[sheet_name], row):
+                            continue
+                        expected_by_sheet[sheet_name].append(
+                            _fingerprint(
+                                workbook[sheet_name], row, indices
+                            )
+                        )
+            finally:
+                workbook.close()
 
     for sheet_name in INPUT_SHEETS:
         actual = actual_by_sheet[sheet_name]
-        expected = expected_by_sheet[sheet_name]
+        expected = expected_by_sheet.get(sheet_name, [])
         compared += len(actual)
         if len(actual) != len(expected):
             problems.append(f"{sheet_name}: combined record count mismatch")
@@ -848,6 +888,7 @@ def validate_outputs(
     source_checksum_before: str,
     *,
     sources: list[SourceWorkbook] | None = None,
+    merge_fingerprints: dict[str, list[str]] | None = None,
     numeric_tolerance: float = NUMERIC_TOLERANCE,
 ) -> ValidationReport:
     """Validate the filtered workbook and return a privacy-safe report."""
@@ -859,10 +900,11 @@ def validate_outputs(
     if sources and len(sources) > 1:
         checks.append(_uploaded_sources_unchanged(sources))
 
+    # Loads are deliberately sequenced. Holding formula and data-only copies
+    # of both the source and output at the same time can use several gigabytes
+    # on large workbooks; each phase keeps at most two full workbooks alive.
     source = load_workbook_safe(source_path, data_only=False)
-    source_values = load_workbook_safe(source_path, data_only=True)
     output = load_workbook_safe(build.path, data_only=False)
-    output_values = load_workbook_safe(build.path, data_only=True)
 
     try:
         checks.append(_sheet_structure([output]))
@@ -878,24 +920,12 @@ def validate_outputs(
             _code_filter_consistency(output, plan, build.sheets)
         )
         if sources and len(sources) > 1:
-            checks.append(_merge_integrity(sources, source, inspection))
-
-        report_error_check, input_error_check = _formula_errors(
-            output, output_values
-        )
-        checks.append(report_error_check)
-        checks.append(input_error_check)
-        checks.append(
-            _included_totals(output, output_values, build.sheets, numeric_tolerance)
-        )
-        if (
-            plan.included_total == plan.original_total
-            and plan.not_selected_total == 0
-            and plan.code_excluded_total == 0
-        ):
             checks.append(
-                _full_range_identity(
-                    source_values, output_values, numeric_tolerance
+                _merge_integrity(
+                    sources,
+                    source,
+                    inspection,
+                    expected_fingerprints=merge_fingerprints,
                 )
             )
 
@@ -905,14 +935,46 @@ def validate_outputs(
         checks.append(print_check)
         checks.append(merge_check)
         checks.append(dimension_check)
+        report_cells, total_columns = _collect_value_requirements(
+            output, build.sheets
+        )
     finally:
-        for workbook in (
-            source,
-            source_values,
-            output,
-            output_values,
+        source.close()
+        output.close()
+
+    output_values = load_workbook_safe(build.path, data_only=True)
+    try:
+        report_error_check, input_error_check = _formula_errors(
+            report_cells, output_values
+        )
+        checks.append(report_error_check)
+        checks.append(input_error_check)
+        checks.append(
+            _included_totals(
+                total_columns,
+                output_values,
+                build.sheets,
+                numeric_tolerance,
+            )
+        )
+        if (
+            plan.included_total == plan.original_total
+            and plan.not_selected_total == 0
+            and plan.code_excluded_total == 0
         ):
-            workbook.close()
+            source_values = load_workbook_safe(
+                source_path, data_only=True, read_only=True
+            )
+            try:
+                checks.append(
+                    _full_range_identity(
+                        source_values, output_values, numeric_tolerance
+                    )
+                )
+            finally:
+                source_values.close()
+    finally:
+        output_values.close()
 
     failed = sum(1 for check in checks if check.status == ValidationCheckStatus.FAIL)
     warnings = sum(

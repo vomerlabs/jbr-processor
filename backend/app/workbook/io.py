@@ -9,7 +9,12 @@ from openpyxl import load_workbook
 from openpyxl.workbook.workbook import Workbook
 
 
-def load_workbook_safe(path: Path, *, data_only: bool = False) -> Workbook:
+def load_workbook_safe(
+    path: Path,
+    *,
+    data_only: bool = False,
+    read_only: bool = False,
+) -> Workbook:
     """Load a workbook while silencing the known header/footer parse warning.
 
     openpyxl cannot parse some header/footer XML and warns that it will ignore
@@ -20,4 +25,4 @@ def load_workbook_safe(path: Path, *, data_only: bool = False) -> Workbook:
         warnings.filterwarnings(
             "ignore", message="Cannot parse header or footer.*", category=UserWarning
         )
-        return load_workbook(path, data_only=data_only)
+        return load_workbook(path, data_only=data_only, read_only=read_only)

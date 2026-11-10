@@ -66,6 +66,7 @@ class ReferenceRowSummary(BaseModel):
     formula_cells: int
     dynamic_cells: int
     referenced_columns: list[str] = Field(default_factory=list)
+    dynamic_static_cells: list[str] = Field(default_factory=list)
     intentional_zero_cells: list[str] = Field(default_factory=list)
     static_other_cells: list[str] = Field(default_factory=list)
 

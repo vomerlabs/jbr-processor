@@ -60,10 +60,14 @@ def index_cells(worksheet: Worksheet) -> dict[int, list[Cell]]:
 def snapshot_row(
     worksheet: Worksheet,
     row: int,
-    cells: list[Cell] | None = None,
+    cells: list[Cell],
 ) -> RowSnapshot:
-    if cells is None:
-        cells = [cell for (cell_row, _), cell in worksheet._cells.items() if cell_row == row]
+    """Snapshot one row from a pre-indexed cell list.
+
+    ``cells`` is required on purpose. The previous optional fallback scanned
+    the entire sparse cell store for every row, which is quadratic on large
+    workbooks. Callers must build an index with :func:`index_cells` once.
+    """
 
     dimension = worksheet.row_dimensions.get(row)
     return RowSnapshot(

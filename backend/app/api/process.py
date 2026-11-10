@@ -10,6 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.core.errors import AppError, JobStateError, ProcessingError
 from app.core.logging import log_event
+from app.core.perf import phase_timer
 from app.core.security import sha256_file
 from app.schemas.job import JobStatus, JobStatusResponse
 from app.schemas.processing import PreviewRequest
@@ -22,7 +23,11 @@ from app.schemas.validation import (
 from app.workbook.classifier import validate_range
 from app.workbook.io import load_workbook_safe
 from app.workbook.pipeline import process_workbook
-from app.workbook.split_plan import build_split_plan, validate_selected_codes
+from app.workbook.split_plan import (
+    build_split_plan,
+    build_split_plan_from_index,
+    validate_selected_codes,
+)
 from app.workbook.validator import validate_outputs
 
 router = APIRouter(prefix="/jobs", tags=["processing"])
@@ -75,38 +80,64 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
 
         def _work():
             checksum_before = sha256_file(job.source_path)
-            workbook = load_workbook_safe(job.source_path, data_only=False)
-            try:
-                plan = build_split_plan(
-                    workbook,
-                    job.inspection,
-                    start_date=payload.start_date,
-                    end_date=payload.end_date,
-                    selected_codes=payload.icd10_codes,
-                )
-            finally:
-                workbook.close()
+            with phase_timer(logger, "build_plan", job_id=job_id):
+                if job.record_index is not None:
+                    plan = build_split_plan_from_index(
+                        job.record_index,
+                        job.inspection,
+                        start_date=payload.start_date,
+                        end_date=payload.end_date,
+                        selected_codes=payload.icd10_codes,
+                    )
+                else:
+                    workbook = load_workbook_safe(
+                        job.source_path, data_only=False
+                    )
+                    try:
+                        plan = build_split_plan(
+                            workbook,
+                            job.inspection,
+                            start_date=payload.start_date,
+                            end_date=payload.end_date,
+                            selected_codes=payload.icd10_codes,
+                        )
+                    finally:
+                        workbook.close()
 
-            result = process_workbook(
-                job.source_path,
-                job.inspection,
-                plan,
-                job.directory / "outputs",
-                settings.libreoffice_profile_root,
-                lo_binary=settings.lo_binary,
-                lo_timeout_seconds=settings.lo_timeout_seconds,
-            )
-
-            try:
-                validation = validate_outputs(
+            with phase_timer(
+                logger,
+                "process_workbook",
+                job_id=job_id,
+                count=plan.included_total,
+            ):
+                result = process_workbook(
                     job.source_path,
                     job.inspection,
                     plan,
-                    result.build,
-                    checksum_before,
-                    sources=job.sources,
-                    numeric_tolerance=settings.validation_numeric_tolerance,
+                    job.directory / "outputs",
+                    settings.libreoffice_profile_root,
+                    lo_binary=settings.lo_binary,
+                    lo_timeout_seconds=settings.lo_timeout_seconds,
+                    job_id=job_id,
                 )
+
+            try:
+                with phase_timer(
+                    logger,
+                    "validate_outputs",
+                    job_id=job_id,
+                    count=plan.included_total,
+                ):
+                    validation = validate_outputs(
+                        job.source_path,
+                        job.inspection,
+                        plan,
+                        result.build,
+                        checksum_before,
+                        sources=job.sources,
+                        merge_fingerprints=job.merge_fingerprints,
+                        numeric_tolerance=settings.validation_numeric_tolerance,
+                    )
             except Exception:
                 logger.exception("output_validation_failed")
                 validation = ValidationReport(

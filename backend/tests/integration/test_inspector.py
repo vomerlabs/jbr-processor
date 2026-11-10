@@ -72,6 +72,12 @@ def test_inspection_matches_verified_baseline(reference_workbook_path: Path) -> 
     references = {summary.sheet: summary for summary in result.reference_rows}
     assert references["REGULAR '21"].referenced_cells == 123
     assert references["REGULAR '21"].formula_cells == 23
+    assert (
+        len(references["REGULAR '21"].dynamic_static_cells)
+        == references["REGULAR '21"].dynamic_cells
+        - references["REGULAR '21"].formula_cells
+    )
+    assert "AE241" in references["REGULAR '21"].dynamic_static_cells
     assert references["REGULAR '21"].intentional_zero_cells == [
         "FY241",
         "GJ241",

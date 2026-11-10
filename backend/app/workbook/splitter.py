@@ -10,8 +10,13 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.core.errors import WorkbookStructureError
-from app.schemas.workbook import InputSheetSummary, WorkbookInspection
+from app.schemas.workbook import (
+    InputSheetSummary,
+    ReferenceRowSummary,
+    WorkbookInspection,
+)
 from app.workbook.external_links import count_external_link_parts, strip_external_links
+from app.workbook.formula_inventory import cell_column
 from app.workbook.formula_rewriter import repair_report_formulas
 from app.workbook.io import load_workbook_safe
 from app.workbook.row_rebuilder import (
@@ -105,6 +110,57 @@ def _reference_overrides(
     return overrides, dynamic, intentional_zero, preserved
 
 
+def reference_summary_is_complete(summary: ReferenceRowSummary | None) -> bool:
+    """Whether the summary lists every static reference cell that tracks totals."""
+
+    if summary is None:
+        return False
+    return len(summary.dynamic_static_cells) == max(
+        0, summary.dynamic_cells - summary.formula_cells
+    )
+
+
+def _reference_overrides_from_summary(
+    reference_snapshot: RowSnapshot,
+    reference_summary: ReferenceRowSummary,
+    new_total_row: int,
+) -> tuple[dict[int, object], int, int, int]:
+    """Return reference-row overrides from stored inspection metadata.
+
+    This is equivalent to comparing against cached total values, but needs no
+    second data-only workbook load. Columns are used instead of whole
+    coordinates so the summary remains valid after rows are renumbered.
+    """
+
+    dynamic_columns = {
+        cell_column(cell) for cell in reference_summary.dynamic_static_cells
+    }
+    intentional_zero_columns = {
+        cell_column(cell) for cell in reference_summary.intentional_zero_cells
+    }
+
+    overrides: dict[int, object] = {}
+    dynamic = 0
+    intentional_zero = 0
+    preserved = 0
+
+    for cell in reference_snapshot.cells:
+        value = cell.value
+        if isinstance(value, str) and value.startswith("="):
+            continue
+
+        column_letter = get_column_letter(cell.column).upper()
+        if column_letter in dynamic_columns:
+            overrides[cell.column] = f"={column_letter}{new_total_row}"
+            dynamic += 1
+        elif column_letter in intentional_zero_columns:
+            intentional_zero += 1
+        else:
+            preserved += 1
+
+    return overrides, dynamic, intentional_zero, preserved
+
+
 @dataclass
 class SheetRebuildResult:
     data_end_row: int
@@ -119,16 +175,16 @@ class SheetRebuildResult:
 
 def rebuild_sheet_from_snapshots(
     workbook: Workbook,
-    values_workbook: Workbook,
+    values_workbook: Workbook | None,
     summary: InputSheetSummary,
     snapshots: list[RowSnapshot],
     *,
+    reference_summary: ReferenceRowSummary | None = None,
     renumber_no: bool = False,
 ) -> SheetRebuildResult:
     """Rebuild one input sheet from pre-collected row snapshots."""
 
     worksheet = workbook[summary.name]
-    values_worksheet = values_workbook[summary.name]
 
     _validate_no_summary_merges(worksheet, summary.data_start_row)
 
@@ -150,12 +206,29 @@ def rebuild_sheet_from_snapshots(
     new_helper = new_last + 2
     new_reference = new_last + 3
 
-    reference_overrides, dynamic, intentional_zero, preserved = _reference_overrides(
-        reference_snapshot,
-        values_worksheet,
-        summary.grand_total_row,
-        new_total,
-    )
+    if reference_summary_is_complete(reference_summary):
+        assert reference_summary is not None
+        reference_overrides, dynamic, intentional_zero, preserved = (
+            _reference_overrides_from_summary(
+                reference_snapshot,
+                reference_summary,
+                new_total,
+            )
+        )
+    else:
+        if values_workbook is None:
+            raise WorkbookStructureError(
+                f"Reference-row metadata is incomplete for sheet '{summary.name}' "
+                "and no cached values are available."
+            )
+        reference_overrides, dynamic, intentional_zero, preserved = (
+            _reference_overrides(
+                reference_snapshot,
+                values_workbook[summary.name],
+                summary.grand_total_row,
+                new_total,
+            )
+        )
 
     cleared_cells = clear_values_from(worksheet, cells_by_row, data_start)
 
@@ -222,10 +295,11 @@ def rebuild_sheet_from_snapshots(
 
 def rebuild_input_sheet(
     workbook: Workbook,
-    values_workbook: Workbook,
+    values_workbook: Workbook | None,
     summary: InputSheetSummary,
     selected_rows: list[int],
     *,
+    reference_summary: ReferenceRowSummary | None = None,
     renumber_no: bool = False,
 ) -> SheetBuildResult:
     worksheet = workbook[summary.name]
@@ -239,6 +313,7 @@ def rebuild_input_sheet(
         values_workbook,
         summary,
         snapshots,
+        reference_summary=reference_summary,
         renumber_no=renumber_no,
     )
     return SheetBuildResult(
@@ -257,12 +332,22 @@ def rebuild_input_sheet(
 
 def _build_output(
     source_path: Path,
-    values_workbook: Workbook,
     inspection: WorkbookInspection,
     plan: SplitPlan,
     output_path: Path,
 ) -> OutputBuildResult:
     workbook = load_workbook_safe(source_path, data_only=False)
+    reference_summaries = {
+        summary.sheet: summary for summary in inspection.reference_rows
+    }
+    incomplete = [
+        name
+        for name in INPUT_SHEETS
+        if not reference_summary_is_complete(reference_summaries.get(name))
+    ]
+    values_workbook = (
+        load_workbook_safe(source_path, data_only=True) if incomplete else None
+    )
     try:
         summaries = {summary.name: summary for summary in inspection.input_sheets}
         result = OutputBuildResult(path=output_path)
@@ -275,6 +360,7 @@ def _build_output(
                     values_workbook,
                     summaries[sheet_name],
                     sheet_plan.included_rows,
+                    reference_summary=reference_summaries.get(sheet_name),
                     renumber_no=True,
                 )
             )
@@ -307,6 +393,8 @@ def _build_output(
             )
         return result
     finally:
+        if values_workbook is not None:
+            values_workbook.close()
         workbook.close()
 
 
@@ -319,14 +407,9 @@ def build_filtered_workbook(
     """Create the single filtered workbook from an independent copy."""
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    values_workbook = load_workbook_safe(source_path, data_only=True)
-    try:
-        return _build_output(
-            source_path,
-            values_workbook,
-            inspection,
-            plan,
-            output_dir / "included.xlsx",
-        )
-    finally:
-        values_workbook.close()
+    return _build_output(
+        source_path,
+        inspection,
+        plan,
+        output_dir / "included.xlsx",
+    )
