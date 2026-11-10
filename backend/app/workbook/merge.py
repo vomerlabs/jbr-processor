@@ -18,6 +18,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from app.core.config import Settings
 from app.core.errors import ProcessingError, WorkbookStructureError
+from app.core.logging import log_event
 from app.core.perf import phase_timer
 from app.core.security import validate_xlsx_package
 from app.schemas.workbook import (
@@ -37,6 +38,7 @@ from app.workbook.row_rebuilder import (
     RowSnapshot,
     index_cells,
     snapshot_row,
+    trim_rows_after,
 )
 from app.workbook.schema import (
     EXPECTED_SHEETS,
@@ -589,6 +591,16 @@ def merge_workbooks(
                 base_summary.grand_total_row: rebuilt.grand_total_row,
             }
             reference_rows[sheet_name] = rebuilt.reference_row
+            removed = trim_rows_after(
+                formula_workbook[sheet_name], rebuilt.reference_row
+            )
+            log_event(
+                logger,
+                "trimmed_unused_rows",
+                job_id=job_id,
+                sheet=sheet_name,
+                count=removed,
+            )
             del snapshots
 
         repair_report_formulas(

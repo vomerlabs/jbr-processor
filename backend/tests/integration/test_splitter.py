@@ -67,6 +67,10 @@ def test_build_filtered_workbook_one_day(
                 assert build.grand_total_row == build.data_end_row + 1
                 assert build.helper_row == build.data_end_row + 2
                 assert build.reference_row == build.data_end_row + 3
+                assert worksheet.max_row == build.reference_row
+                assert all(
+                    row <= build.reference_row for row, _column in worksheet._cells
+                )
 
                 if selected_rows:
                     assert (

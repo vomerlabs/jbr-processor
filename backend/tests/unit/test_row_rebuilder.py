@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import pytest
 from openpyxl import Workbook
 
+from app.core.errors import WorkbookStructureError
 from app.workbook.row_rebuilder import (
     clear_values_from,
     index_cells,
     rewrite_formula_rows,
     snapshot_row,
     translate_row_formula,
+    trim_rows_after,
     write_row_snapshot,
 )
 
@@ -65,3 +68,33 @@ def test_snapshot_clear_and_write_row() -> None:
     assert worksheet["A5"].number_format == "0.00"
     assert worksheet["B5"].value == "=A5+1"
     assert worksheet["A1"].value is None
+
+
+def test_trim_rows_after_removes_only_empty_trailing_rows() -> None:
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Test"
+    worksheet["A5"] = "keep"
+    worksheet["A6"].number_format = "0.00"
+    worksheet["B7"] = None
+    worksheet.row_dimensions[6].height = 30
+    worksheet.merge_cells("A7:B7")
+
+    removed = trim_rows_after(worksheet, 5)
+
+    assert removed >= 3
+    assert worksheet["A5"].value == "keep"
+    assert 6 not in worksheet.row_dimensions
+    assert all(key[0] <= 5 for key in worksheet._cells)
+    assert not any(merged.min_row > 5 for merged in worksheet.merged_cells.ranges)
+    assert worksheet.max_row == 5
+
+
+def test_trim_rows_after_refuses_to_drop_data() -> None:
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "Test"
+    worksheet["A6"] = "unexpected"
+
+    with pytest.raises(WorkbookStructureError):
+        trim_rows_after(worksheet, 5)

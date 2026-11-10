@@ -132,6 +132,9 @@ Other phases are kept memory-bounded:
   loading the combined workbook twice.
 - Validation collects report coordinates and total columns, then closes the
   formula workbook before loading the value-only copy.
+- Empty trailing rows below each input sheet's summary/reference block are
+  removed before recalculation and download. Used rows keep their numbers, so
+  print areas, defined names, and report formulas stay valid.
 
 Structured logs include `phase_completed` events with `duration_ms`,
 `peak_rss_mb`, and `child_peak_rss_mb`. Use these to identify whether

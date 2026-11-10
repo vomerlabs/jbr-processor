@@ -35,6 +35,7 @@ def test_merge_upload_preview_and_process(
     client: TestClient,
     reference_workbook_path: Path,
     tmp_path: Path,
+    settings,
 ) -> None:
     response = _upload_two(client, reference_workbook_path)
     assert response.status_code == 202, response.text
@@ -58,6 +59,18 @@ def test_merge_upload_preview_and_process(
         "LIFETIME '21": 354,
     }
     assert any("duplicate SERIAL" in warning for warning in job["warnings"])
+
+    combined = settings.temp_root / job_id / "combined.xlsx"
+    combined_workbook = openpyxl.load_workbook(combined, data_only=False)
+    try:
+        for summary in job["inspection"]["input_sheets"]:
+            worksheet = combined_workbook[summary["name"]]
+            assert worksheet.max_row == summary["reference_row"]
+            assert all(
+                row <= summary["reference_row"] for row, _column in worksheet._cells
+            )
+    finally:
+        combined_workbook.close()
 
     payload = {
         "start_date": "2026-09-01",

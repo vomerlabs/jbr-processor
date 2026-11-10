@@ -84,6 +84,9 @@ NBB zeros on `REGULAR '21` remain zero.
 
 ## Sheet metadata
 
+- Empty trailing rows below the new reference row are removed before the
+  workbook is saved. Row numbers are not shifted, so print areas, defined
+  names, and report formulas remain valid. Report sheets are untouched.
 - Autofilter is updated to `A1:<last_column><new_reference_row>`.
 - Freeze panes are set to `L4`.
 - Stray debris below the summary block is cleared.

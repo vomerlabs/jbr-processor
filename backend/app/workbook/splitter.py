@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.core.errors import WorkbookStructureError
+from app.core.logging import log_event
 from app.schemas.workbook import (
     InputSheetSummary,
     ReferenceRowSummary,
@@ -24,10 +26,13 @@ from app.workbook.row_rebuilder import (
     clear_values_from,
     index_cells,
     snapshot_row,
+    trim_rows_after,
     write_row_snapshot,
 )
 from app.workbook.schema import INPUT_SHEETS, NO_COLUMN
 from app.workbook.split_plan import SplitPlan
+
+logger = logging.getLogger(__name__)
 
 # Reference snapshots are rounded to two decimals. A half-cent tolerance keeps
 # a snapshot such as 23207.93 equal to the total 23207.925.
@@ -354,15 +359,23 @@ def _build_output(
 
         for sheet_name in INPUT_SHEETS:
             sheet_plan = plan.sheet(sheet_name)
-            result.sheets.append(
-                rebuild_input_sheet(
-                    workbook,
-                    values_workbook,
-                    summaries[sheet_name],
-                    sheet_plan.included_rows,
-                    reference_summary=reference_summaries.get(sheet_name),
-                    renumber_no=True,
-                )
+            build = rebuild_input_sheet(
+                workbook,
+                values_workbook,
+                summaries[sheet_name],
+                sheet_plan.included_rows,
+                reference_summary=reference_summaries.get(sheet_name),
+                renumber_no=True,
+            )
+            result.sheets.append(build)
+            removed = trim_rows_after(
+                workbook[sheet_name], build.reference_row
+            )
+            log_event(
+                logger,
+                "trimmed_unused_rows",
+                sheet=sheet_name,
+                count=removed,
             )
 
         old_to_new_rows = {

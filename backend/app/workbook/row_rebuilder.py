@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from openpyxl.cell.cell import Cell
 from openpyxl.worksheet.worksheet import Worksheet
 
+from app.core.errors import WorkbookStructureError
+
 # Match an A1 reference while avoiding function names, sheet-qualified names,
 # literal numbers, and absolute rows.
 CELL_REFERENCE_RE = re.compile(
@@ -199,3 +201,38 @@ def clear_values_from(
             if cell.comment is not None:
                 cell.comment = None
     return cleared
+
+
+def trim_rows_after(worksheet: Worksheet, last_row: int) -> int:
+    """Remove empty materialized rows below ``last_row``.
+
+    Only cells without values, hyperlinks, or comments are removed. Row
+    numbers are not shifted, so print areas, defined names, and report
+    formulas keep referring to the same rows. Returns the number of cells
+    removed.
+    """
+
+    stale = [key for key in worksheet._cells if key[0] > last_row]
+    for key in stale:
+        cell = worksheet._cells[key]
+        if (
+            cell.value not in (None, "")
+            or cell.hyperlink is not None
+            or cell.comment is not None
+        ):
+            raise WorkbookStructureError(
+                f"Sheet '{worksheet.title}' has unexpected data below its "
+                "summary block."
+            )
+
+    for key in stale:
+        del worksheet._cells[key]
+
+    for row in [row for row in worksheet.row_dimensions if row > last_row]:
+        del worksheet.row_dimensions[row]
+
+    for merged in list(worksheet.merged_cells.ranges):
+        if merged.min_row > last_row:
+            worksheet.merged_cells.ranges.remove(merged)
+
+    return len(stale)
