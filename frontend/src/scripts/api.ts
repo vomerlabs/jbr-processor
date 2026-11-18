@@ -42,6 +42,8 @@ export interface InputSheetSummary {
   icd10_coded: number;
   icd10_uncoded: number;
   icd10_distinct_codes: number;
+  icd10_reason: string | null;
+  icd10_codes: Icd10CodeCount[];
 }
 
 export interface Icd10CodeCount {
@@ -131,6 +133,7 @@ export interface ProcessSheetSummary {
   uncoded: number;
   undated: number;
   invalid: number;
+  selected_codes: string[];
 }
 
 export interface ProcessOutputStats {
@@ -143,7 +146,7 @@ export interface ProcessOutputStats {
 export interface ProcessSummary {
   start_date: string;
   end_date: string;
-  icd10_codes: string[];
+  code_filter_active: boolean;
   validation_status: string;
   totals: ProcessTotals;
   sheets: ProcessSheetSummary[];
@@ -198,7 +201,7 @@ export interface UploadResponse {
 export interface PreviewRequest {
   start_date: string;
   end_date: string;
-  icd10_codes?: string[] | null;
+  icd10_codes_by_sheet?: Record<string, string[]> | null;
 }
 
 export interface PreviewSheet {
@@ -210,13 +213,13 @@ export interface PreviewSheet {
   uncoded: number;
   undated: number;
   invalid: number;
+  selected_codes: string[];
 }
 
 export interface PreviewResponse {
   start_date: string;
   end_date: string;
   code_filter_active: boolean;
-  selected_codes: string[];
   sheets: PreviewSheet[];
   totals: ProcessTotals;
 }

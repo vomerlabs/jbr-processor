@@ -464,10 +464,15 @@ def _code_filter_consistency(
             "No ICD-10 code filter was applied.",
         )
 
-    selected = set(plan.selected_codes)
+    selected_by_sheet = plan.selected_codes_by_sheet
     problems: list[str] = []
     checked = 0
+    filtered_sheets: list[str] = []
     for build in build_sheets:
+        selected = set(selected_by_sheet.get(build.sheet, ()))
+        if not selected:
+            continue
+        filtered_sheets.append(build.sheet)
         worksheet = output[build.sheet]
         for row in range(build.data_start_row, build.data_end_row + 1):
             codes = set(
@@ -479,22 +484,27 @@ def _code_filter_consistency(
             if not codes & selected:
                 problems.append(
                     f"{build.sheet}: included record does not match the "
-                    "ICD-10 selection"
+                    "sheet's ICD-10 selection"
                 )
                 break
 
     return _check(
         "code_filter_consistency",
         not problems,
-        f"All {checked} included records match the selected ICD-10 codes."
+        f"All {checked} included records on filtered sheets match their "
+        "per-sheet ICD-10 selections."
         if not problems
-        else "Included records do not match the ICD-10 selection.",
+        else "Included records do not match the per-sheet ICD-10 selections.",
         details={
             "checked": checked,
+            "filtered_sheets": filtered_sheets,
             "problems": problems[:10],
         }
         if problems
-        else {"checked": checked},
+        else {
+            "checked": checked,
+            "filtered_sheets": filtered_sheets,
+        },
     )
 
 

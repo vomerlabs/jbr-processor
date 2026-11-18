@@ -64,14 +64,22 @@ no blank or invalid transmission dates in the fixture.
   count.
 - Every record is either coded (at least one usable value) or uncoded.
   `coded + uncoded = records` per sheet.
-- A missing header disables ICD-10 filtering for the workbook but does not
-  reject the upload; date-only processing still works.
-- More than 2,000 distinct values disables code filtering rather than returning
-  an unbounded option list.
+- A missing header disables ICD-10 filtering for that sheet but does not reject
+  the upload; other sheets remain filterable and date-only processing still
+  works.
+- More than 2,000 distinct values on a sheet disables code filtering for that
+  sheet rather than returning an unbounded option list; other sheets remain
+  filterable.
+- Each `InputSheetSummary` exposes `icd10_codes`, `icd10_available`, and
+  `icd10_reason`. The global `WorkbookInspection.icd10` is an aggregate
+  overview; filtering uses the per-sheet lists.
 
-The verified fixture has 156 distinct codes, 1,188 coded records, and 0 uncoded
-records. Distinct codes per sheet are 65 (`REGULAR '21`), 111 (`POS '21`),
-60 (`NHTS'21`), and 65 (`LIFETIME '21`).
+The verified fixture has 156 distinct codes across the workbook, 1,188 coded
+records, and 0 uncoded records. Distinct codes per sheet are 65
+(`REGULAR '21`), 111 (`POS '21`), 60 (`NHTS'21`), and 65 (`LIFETIME '21`).
+Per-sheet counts for `A09.9` are 23, 59, 13, and 5; for `J18.92` they are 28,
+69, 21, and 13. `99460` appears on the first three sheets (33, 77, 14) but not
+on `LIFETIME '21`.
 
 ## Summary block
 
@@ -159,7 +167,7 @@ These are present in the fixture and must not be mistaken for requirements:
 - Never hard-code the fixture counts, dates, or row numbers.
 - Discover the header row by matching `DATE TRANSMITTED` in column B.
 - Discover the `ICD-10 CODE` header in column C above the data region. If it is
-  missing, keep the workbook but disable ICD-10 code filtering.
+  missing, keep the workbook but disable ICD-10 code filtering for that sheet.
 - Discover the grand total row by the `GRAND TOTAL` label.
 - Derive helper and reference rows as `grand_total + 1` and `grand_total + 2`.
 - Verify every total `SUM` range ends at the discovered last record row or at `GRAND TOTAL - 1`.

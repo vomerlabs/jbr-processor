@@ -44,7 +44,9 @@ from app.workbook.formula_inventory import (
 from app.workbook.icd10 import (
     SheetCodeStats,
     build_icd10_summary,
+    finalize_sheet_stats,
     parse_codes,
+    sorted_code_counts,
 )
 from app.workbook.io import load_workbook_safe
 from app.workbook.records import RecordRef, SheetRecordIndex, WorkbookRecordIndex
@@ -54,6 +56,7 @@ from app.workbook.schema import (
     EXPECTED_SHEETS,
     GRAND_TOTAL_LABEL,
     ICD10_COLUMN,
+    ICD10_HEADER,
     ICD10_HEADER_LABELS,
     INPUT_SHEETS,
     REPORT_SHEETS,
@@ -588,16 +591,22 @@ def inspect_workbook_stream(
                 coded_records=0,
                 uncoded_records=0,
                 distinct_codes=0,
+                reason=(
+                    f"The {ICD10_HEADER} header is missing in column C; "
+                    "ICD-10 filtering is disabled for this sheet."
+                ),
             )
         else:
-            icd_stats = SheetCodeStats(
-                available=True,
-                header_row=state.icd_header_row,
-                coded_records=state.coded_records,
-                uncoded_records=state.uncoded_records,
-                distinct_codes=len(state.code_counts),
-                counts=state.code_counts,
-                invalid_cells=state.icd_invalid_cells,
+            icd_stats = finalize_sheet_stats(
+                SheetCodeStats(
+                    available=True,
+                    header_row=state.icd_header_row,
+                    coded_records=state.coded_records,
+                    uncoded_records=state.uncoded_records,
+                    distinct_codes=len(state.code_counts),
+                    counts=state.code_counts,
+                    invalid_cells=state.icd_invalid_cells,
+                )
             )
         icd_stats_by_sheet[sheet_name] = icd_stats
 
@@ -673,6 +682,8 @@ def inspect_workbook_stream(
                 icd10_coded=icd_stats.coded_records,
                 icd10_uncoded=icd_stats.uncoded_records,
                 icd10_distinct_codes=icd_stats.distinct_codes,
+                icd10_reason=icd_stats.reason,
+                icd10_codes=sorted_code_counts(icd_stats.counts),
             )
         )
 

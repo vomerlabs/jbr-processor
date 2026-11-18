@@ -9,9 +9,9 @@ import UploadPanel from "../components/UploadPanel.astro";
       <h1>Filter JBR workbooks by transmission date and ICD-10 code</h1>
       <p>
         Upload one or more monthly JBR workbooks, merge them if needed, inspect
-        their sheets, date coverage, and ICD-10 codes, then produce one filtered
-        workbook with all nine worksheets, rebuilt totals, and recalculated
-        reports.
+        their sheets, date coverage, and per-sheet ICD-10 codes, then produce
+        one filtered workbook with all nine worksheets, rebuilt totals, and
+        recalculated reports.
       </p>
     </section>
 
@@ -30,8 +30,8 @@ import UploadPanel from "../components/UploadPanel.astro";
         <div class="stat">
           <div class="label">2. Split</div>
           <div class="value" style="font-size:0.98rem;font-weight:600">
-            Keeps every dated record inside the selected range and matching the
-            selected ICD-10 codes, omits rows without a usable date, and rebuilds
+            Keeps every dated record inside the selected range and each sheet's
+            own ICD-10 selection, omits rows without a usable date, and rebuilds
             the input summary rows.
           </div>
         </div>

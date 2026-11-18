@@ -169,7 +169,7 @@ def test_partition_allows_code_excluded_and_uncoded_rows() -> None:
     plan = SplitPlan(
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 1),
-        selected_codes=("A09.9",),
+        selected_codes_by_sheet={"REGULAR '21": ("A09.9",)},
         sheets=[
             SheetSplitPlan(
                 sheet="REGULAR '21",
@@ -190,7 +190,7 @@ def test_partition_rejects_uncoded_outside_code_excluded() -> None:
     plan = SplitPlan(
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 1),
-        selected_codes=("A09.9",),
+        selected_codes_by_sheet={"REGULAR '21": ("A09.9",)},
         sheets=[
             SheetSplitPlan(
                 sheet="REGULAR '21",
@@ -204,9 +204,9 @@ def test_partition_rejects_uncoded_outside_code_excluded() -> None:
     assert _partition(plan).status == ValidationCheckStatus.FAIL
 
 
-def _code_build() -> SheetBuildResult:
+def _code_build(sheet: str = "REGULAR '21") -> SheetBuildResult:
     return SheetBuildResult(
-        sheet="REGULAR '21",
+        sheet=sheet,
         selected_rows=[4],
         data_start_row=4,
         data_end_row=4,
@@ -229,7 +229,7 @@ def test_code_filter_consistency_passes_when_included_rows_match() -> None:
     plan = SplitPlan(
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 1),
-        selected_codes=("J18.92",),
+        selected_codes_by_sheet={"REGULAR '21": ("J18.92",)},
     )
     check = _code_filter_consistency(output, plan, [_code_build()])
     assert check.status == ValidationCheckStatus.PASS
@@ -244,7 +244,7 @@ def test_code_filter_consistency_fails_for_wrong_code() -> None:
     plan = SplitPlan(
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 1),
-        selected_codes=("A09.9",),
+        selected_codes_by_sheet={"REGULAR '21": ("A09.9",)},
     )
     check = _code_filter_consistency(output, plan, [_code_build()])
     assert check.status == ValidationCheckStatus.FAIL
@@ -262,6 +262,29 @@ def test_code_filter_consistency_skips_without_code_filter() -> None:
     )
     check = _code_filter_consistency(output, plan, [_code_build()])
     assert check.status == ValidationCheckStatus.PASS
+
+
+def test_code_filter_consistency_skips_unfiltered_sheets() -> None:
+    output = Workbook()
+    regular = output.active
+    regular.title = "REGULAR '21"
+    regular["C4"] = "A09.9"
+    pos = output.create_sheet("POS '21")
+    pos["C4"] = "J18.92"
+
+    plan = SplitPlan(
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 1),
+        selected_codes_by_sheet={"REGULAR '21": ("A09.9",)},
+    )
+    check = _code_filter_consistency(
+        output,
+        plan,
+        [_code_build("REGULAR '21"), _code_build("POS '21")],
+    )
+    assert check.status == ValidationCheckStatus.PASS
+    assert check.details is not None
+    assert check.details["filtered_sheets"] == ["REGULAR '21"]
 
 
 def _reference_check(workbook: Workbook, intentional_zero_cells: list[str]):

@@ -26,7 +26,7 @@ from app.workbook.pipeline import process_workbook
 from app.workbook.split_plan import (
     build_split_plan,
     build_split_plan_from_index,
-    validate_selected_codes,
+    validate_selected_codes_by_sheet,
 )
 from app.workbook.validator import validate_outputs
 
@@ -38,7 +38,7 @@ def _process_summary(plan, result, validation: ValidationReport) -> dict:
     return {
         "start_date": plan.start_date.isoformat(),
         "end_date": plan.end_date.isoformat(),
-        "icd10_codes": list(plan.selected_codes),
+        "code_filter_active": plan.code_filter_active,
         "validation_status": validation.status.value,
         "totals": {
             "original": plan.original_total,
@@ -59,6 +59,9 @@ def _process_summary(plan, result, validation: ValidationReport) -> dict:
                 "uncoded": sheet.uncoded_count,
                 "undated": sheet.undated_count,
                 "invalid": sheet.invalid_count,
+                "selected_codes": list(
+                    plan.selected_codes_by_sheet.get(sheet.sheet, ())
+                ),
             }
             for sheet in plan.sheets
         ],
@@ -87,7 +90,7 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
                         job.inspection,
                         start_date=payload.start_date,
                         end_date=payload.end_date,
-                        selected_codes=payload.icd10_codes,
+                        selected_codes_by_sheet=payload.icd10_codes_by_sheet,
                     )
                 else:
                     workbook = load_workbook_safe(
@@ -99,7 +102,7 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
                             job.inspection,
                             start_date=payload.start_date,
                             end_date=payload.end_date,
-                            selected_codes=payload.icd10_codes,
+                            selected_codes_by_sheet=payload.icd10_codes_by_sheet,
                         )
                     finally:
                         workbook.close()
@@ -226,7 +229,9 @@ async def process_job(
         raise JobStateError("The job is not ready for processing.")
 
     validate_range(payload.start_date, payload.end_date)
-    validate_selected_codes(job.inspection, payload.icd10_codes)
+    validate_selected_codes_by_sheet(
+        job.inspection, payload.icd10_codes_by_sheet
+    )
 
     store.update(
         job_id,

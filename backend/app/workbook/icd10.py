@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -44,6 +44,7 @@ class SheetCodeStats:
     distinct_codes: int
     counts: Counter[str] = field(default_factory=Counter)
     invalid_cells: int = 0
+    reason: str | None = None
 
 
 def _cell_text(value: object) -> str | None:
@@ -113,6 +114,31 @@ def normalize_selected_codes(values: Iterable[object] | None) -> tuple[str, ...]
     return tuple(codes)
 
 
+def sorted_code_counts(counts: Mapping[str, int]) -> list[Icd10CodeCount]:
+    """Return code counts sorted by frequency, then code."""
+
+    return [
+        Icd10CodeCount(code=code, records=count)
+        for code, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+
+
+def finalize_sheet_stats(stats: SheetCodeStats) -> SheetCodeStats:
+    """Apply the per-sheet distinct-value cap to one sheet's stats."""
+
+    if not stats.available or len(stats.counts) <= MAX_DISTINCT_CODES:
+        return stats
+    return replace(
+        stats,
+        available=False,
+        counts=Counter(),
+        reason=(
+            f"More than {MAX_DISTINCT_CODES} distinct ICD-10 values on this "
+            "sheet; ICD-10 filtering is disabled for the sheet."
+        ),
+    )
+
+
 def _find_header_row(worksheet: Worksheet, data_start_row: int) -> int | None:
     labels = {normalize_label(label) for label in ICD10_HEADER_LABELS}
     for row in range(1, data_start_row):
@@ -144,6 +170,10 @@ def extract_sheet_codes(
             coded_records=0,
             uncoded_records=0,
             distinct_codes=0,
+            reason=(
+                f"The {ICD10_HEADER} header is missing in column C; "
+                "ICD-10 filtering is disabled for this sheet."
+            ),
         )
 
     counts: Counter[str] = Counter()
@@ -167,14 +197,16 @@ def extract_sheet_codes(
         ):
             invalid += 1
 
-    return SheetCodeStats(
-        available=True,
-        header_row=header_row,
-        coded_records=coded,
-        uncoded_records=uncoded,
-        distinct_codes=len(counts),
-        counts=counts,
-        invalid_cells=invalid,
+    return finalize_sheet_stats(
+        SheetCodeStats(
+            available=True,
+            header_row=header_row,
+            coded_records=coded,
+            uncoded_records=uncoded,
+            distinct_codes=len(counts),
+            counts=counts,
+            invalid_cells=invalid,
+        )
     )
 
 
@@ -184,7 +216,7 @@ def build_icd10_summary(
     """Aggregate per-sheet stats into the inspection summary and warnings."""
 
     warnings: list[str] = []
-    missing = [
+    unavailable = [
         name
         for name in INPUT_SHEETS
         if name not in stats_by_sheet or not stats_by_sheet[name].available
@@ -207,34 +239,22 @@ def build_icd10_summary(
                 "without a code."
             )
 
-    available = not missing
+    available = not unavailable
     reason: str | None = None
-    if missing:
-        for name in missing:
-            warnings.append(
-                f"Sheet '{name}' is missing the {ICD10_HEADER} header in column C; "
-                "ICD-10 code filtering is disabled."
+    if unavailable:
+        reasons: list[str] = []
+        for name in unavailable:
+            stats = stats_by_sheet.get(name)
+            detail = (
+                stats.reason
+                if stats is not None and stats.reason
+                else "ICD-10 filtering is unavailable."
             )
-        reason = (
-            f"The {ICD10_HEADER} header is missing on: "
-            + ", ".join(missing)
-            + ". ICD-10 code filtering is disabled."
-        )
+            reasons.append(f"{name}: {detail}")
+            warnings.append(f"Sheet '{name}': {detail}")
+        reason = "ICD-10 code filtering is unavailable on " + "; ".join(reasons)
 
-    if available and len(counts) > MAX_DISTINCT_CODES:
-        available = False
-        reason = (
-            f"The workbook has more than {MAX_DISTINCT_CODES} distinct ICD-10 "
-            "values; ICD-10 code filtering is disabled."
-        )
-        warnings.append(reason)
-
-    codes = [
-        Icd10CodeCount(code=code, records=count)
-        for code, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    ]
-    if not available:
-        codes = []
+    codes = sorted_code_counts(counts) if available else []
 
     return (
         Icd10Summary(

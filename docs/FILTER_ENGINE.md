@@ -1,8 +1,8 @@
 # Filter Engine
 
 The filter engine builds one filtered workbook from the combined source. It does
-not build the excluded/complement workbook. To extract another date range,
-reprocess the job with different dates.
+not build the excluded/complement workbook. To extract another subset,
+reprocess the job with different dates or per-sheet ICD-10 selections.
 
 ## Plan
 
@@ -16,9 +16,11 @@ remains as a fallback for synthetic or legacy jobs. Both paths classify:
 - Matching records are included.
 - Non-matching dated records are tracked as `not_selected` (outside the date
   range) for preview and partition checks, but are not written to the output.
-- If one or more ICD-10 codes are selected, dated in-range records whose column
-  C contains no selected code are tracked as `code_excluded`; the subset with
+- Each input sheet has an independent optional ICD-10 selection. On a sheet
+  with selected codes, dated in-range records whose column C contains none of
+  that sheet's selected codes are tracked as `code_excluded`; the subset with
   no usable code is also tracked as `uncoded`. Both are omitted from the output.
+  Sheets with no selection do not exclude anything by code.
 - Blank or invalid dates are tracked as `undated` (with invalid dates also
   counted in `invalid_rows`) and are always omitted from the output. There is
   no policy, review, or stop step.
@@ -31,18 +33,23 @@ Included rows are sorted by parsed `DATE TRANSMITTED` ascending. Ties keep their
 combined-source order. The filtered output renumbers the display-only `NO`
 column `1..N`; the combined source itself is not reordered.
 
-## ICD-10 code filter
+## Per-sheet ICD-10 code filters
 
-- The option list comes from the inspection of the combined source. Codes are
-  matched exactly after trimming, whitespace collapsing, and uppercasing.
-- A cell with multiple codes matches when any one of its codes is selected.
-- Selecting zero codes means no code filter; all dated records pass the code
-  step, including records with no code.
-- Selecting one or more codes makes the date range and code selection an AND:
-  the record must be in range and contain at least one selected code. Records
-  with no code are omitted and counted in `uncoded`.
-- Unknown selections are rejected with `invalid_filter` before the workbook is
-  processed.
+- The option list for each sheet comes from that sheet's inspection of the
+  combined source. Codes are matched exactly after trimming, whitespace
+  collapsing, and uppercasing.
+- A cell with multiple codes matches when any one of its codes is selected for
+  that sheet.
+- A sheet with no selected codes has no code filter; all of its dated records
+  pass the code step, including records with no code.
+- A sheet with selected codes applies an AND within that sheet: the record must
+  be in range and contain at least one of that sheet's selected codes. That
+  sheet's records with no code are omitted and counted in `uncoded`.
+- Selections are independent. The same code can be selected on one sheet and
+  left unselected on another.
+- Unknown sheet names, wrong-sheet codes, unavailable sheets, and selections
+  over the per-sheet cap are rejected with `invalid_filter` before the workbook
+  is processed.
 
 ## Rebuild
 

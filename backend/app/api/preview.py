@@ -17,7 +17,7 @@ from app.workbook.io import load_workbook_safe
 from app.workbook.split_plan import (
     build_split_plan,
     build_split_plan_from_index,
-    validate_selected_codes,
+    validate_selected_codes_by_sheet,
 )
 
 router = APIRouter(prefix="/jobs", tags=["processing"])
@@ -35,8 +35,8 @@ async def preview_job(
         raise ProcessingError("The workbook has not been inspected yet.")
 
     validate_range(payload.start_date, payload.end_date)
-    selected_codes = validate_selected_codes(
-        job.inspection, payload.icd10_codes
+    selected_codes_by_sheet = validate_selected_codes_by_sheet(
+        job.inspection, payload.icd10_codes_by_sheet
     )
 
     workbook = None
@@ -47,7 +47,7 @@ async def preview_job(
                 job.inspection,
                 start_date=payload.start_date,
                 end_date=payload.end_date,
-                selected_codes=selected_codes,
+                selected_codes_by_sheet=selected_codes_by_sheet,
             )
         else:
             workbook = await run_in_threadpool(
@@ -59,7 +59,7 @@ async def preview_job(
                 job.inspection,
                 start_date=payload.start_date,
                 end_date=payload.end_date,
-                selected_codes=selected_codes,
+                selected_codes_by_sheet=selected_codes_by_sheet,
             )
     finally:
         if workbook is not None:
@@ -75,6 +75,9 @@ async def preview_job(
             uncoded=sheet.uncoded_count,
             undated=sheet.undated_count,
             invalid=sheet.invalid_count,
+            selected_codes=list(
+                plan.selected_codes_by_sheet.get(sheet.sheet, ())
+            ),
         )
         for sheet in plan.sheets
     ]
@@ -83,7 +86,6 @@ async def preview_job(
         start_date=plan.start_date,
         end_date=plan.end_date,
         code_filter_active=plan.code_filter_active,
-        selected_codes=list(plan.selected_codes),
         sheets=sheets,
         totals=PreviewTotals(
             original=plan.original_total,

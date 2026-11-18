@@ -18,8 +18,8 @@ uploaded, the backend merges them into one combined source before filtering.
   verify the combined records without reopening every source.
 - The base workbook's reference-row classification is reused, so merge does not
   load a second data-only copy of the first workbook.
-- ICD-10 codes are re-extracted from column C of the combined records, so the
-  filter list is the union of the uploaded sources.
+- ICD-10 codes are re-extracted from column C of the combined records, so each
+  sheet's filter list is the union of that sheet's uploaded sources.
 - The job produces one filtered workbook. To extract another subset,
   reprocess the job with different dates or ICD-10 codes, including after a
   completed run.
@@ -96,7 +96,7 @@ For merged jobs the validator checks:
   upload order;
 - the filtered records match the combined source;
 - the standard structural, formula, reference, input-total, report-layout, and
-  ICD-10 filter-consistency checks.
+  per-sheet ICD-10 filter-consistency checks.
 
 When the filter selects every record, full-range report values are also compared
 against the combined source. Partial-range report values are not numerically

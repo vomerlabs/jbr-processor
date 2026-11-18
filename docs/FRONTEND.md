@@ -18,8 +18,8 @@ run in the FastAPI backend.
 | `UploadPanel.astro` | Multiple file selection, drag-and-drop, selected-file list |
 | `WorkbookSummary.astro` | Source list, sheet checks, input counts, date coverage, ICD-10 coverage, warnings |
 | `DateFilterForm.astro` | Inclusive start/end dates and filter controls |
-| `Icd10Filter.astro` | Searchable checkbox list of extracted ICD-10 codes |
-| `RecordPreview.astro` | Per-sheet original/included/outside-range/code-excluded/undated counts |
+| `Icd10Filter.astro` | Per-sheet accordion of searchable ICD-10 checkbox lists |
+| `RecordPreview.astro` | Per-sheet original/included/outside-range/code-excluded/no-code/undated counts |
 | `ProcessingStatus.astro` | Job state, progress, processing summary |
 | `ValidationReport.astro` | Pass/warning/fail checks and details |
 | `DownloadPanel.astro` | Filtered workbook download link |
@@ -42,14 +42,15 @@ The backend must allow the frontend origin through `JBR_FRONTEND_ORIGIN`.
 2. A single file bypasses merging. Multiple files are merged by the backend; the
    first file supplies the template.
 3. The job page loads the inspection, fills the date range from detected
-   coverage, and renders the ICD-10 code list with record counts.
+   coverage, and renders one collapsible ICD-10 section per input sheet.
 4. There is no filter-mode selector. The date range is always an inclusive
-   include filter; ICD-10 codes are optional and ANDed with the date range.
+   include filter and applies to every sheet. Each sheet's ICD-10 selection is
+   optional and ANDed with the date range only for that sheet.
 5. Preview counts are requested only on demand. Changing a date or toggling a
    code invalidates the preview and disables processing until a new preview is
-   requested. Searching the code list does not invalidate the preview.
-6. Processing requires a confirmation dialog showing the dates, selected codes,
-   included/outside-range/code-excluded/undated counts.
+   requested. Searching a sheet's code list does not invalidate the preview.
+6. Processing requires a confirmation dialog showing the dates, each sheet's
+   selection, and the included/outside-range/code-excluded/undated counts.
 7. The page polls the status endpoint every two seconds while processing.
 8. Completed jobs show the validation report and the filtered download. The
    filter form stays visible so the user can change the dates or codes and
@@ -72,20 +73,25 @@ The backend must allow the frontend origin through `JBR_FRONTEND_ORIGIN`.
 - The job page shows a source table when more than one workbook was uploaded.
 - The confirmation dialog states how many workbooks will be merged.
 
-## ICD-10 filter
+## Per-sheet ICD-10 filters
 
-The code list is a searchable, scrollable checkbox list sorted by record count.
-Each row shows the code and how many records contain it. `Select visible` selects
-the rows matching the current search; `Clear` removes every selection.
+The filter card contains one collapsible section per input sheet. Each section
+has its own searchable, scrollable checkbox list sorted by record count, with
+`Select visible` and `Clear`. The section summary shows the sheet name, code
+count, and a badge (`All codes`, `N selected`, or `Unavailable`). A global
+`Clear all sheets` action resets every sheet.
 
-- Zero selected codes means no code filter.
-- One or more selected codes keep only records whose column C contains at least
-  one selected code.
+- A sheet with zero selected codes has no code filter and keeps all of its dated
+  records, including uncoded rows.
+- A sheet with selected codes keeps only its records whose column C contains at
+  least one of that sheet's selected codes; its uncoded rows are omitted and
+  counted.
+- Selections are independent. Selecting a code on one sheet does not affect
+  another sheet.
 - A record with multiple codes counts once under each code.
-- Records with no code are omitted and counted only while a code filter is
-  active.
-- If extraction is unavailable (missing header or too many distinct values),
-  the list is replaced by a notice and date-only filtering still works.
+- If extraction is unavailable for a sheet (missing header or too many distinct
+  values for that sheet), that section shows a notice; other sheets remain
+  filterable.
 
 ## Undated records
 
@@ -113,12 +119,16 @@ Manual end-to-end verification:
 
 - upload one workbook and confirm the single filtered download
 - upload two copies and confirm the doubled counts and source table
-- confirm the ICD-10 list shows codes and record counts, search for a code, and
-  toggle it
+- confirm each sheet has its own ICD-10 section with codes and record counts,
+  search within one sheet, and toggle a code
 - preview a date range and confirm included plus outside-range plus
   code-excluded plus undated equals the total
-- preview with a code filter and confirm only matching records are included
+- filter only one sheet and confirm the other sheets still include all of their
+  dated records
+- filter two sheets differently and confirm each sheet's exclusions are
+  independent
 - confirm and process
 - receive a passing validation report
-- download the filtered workbook and confirm column C matches the selection
-- reprocess with a different range or code selection and download the new result
+- download the filtered workbook and confirm column C matches each filtered
+  sheet's selection
+- reprocess with different per-sheet selections and download the new result

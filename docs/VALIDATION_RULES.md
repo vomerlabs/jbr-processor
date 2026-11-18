@@ -24,13 +24,14 @@ For each input sheet:
 ```text
 original records = included records
                  + not-selected records (outside the date range)
-                 + code-excluded records (ICD-10 filter)
+                 + code-excluded records (per-sheet ICD-10 filter)
                  + undated records
 ```
 
 `not-selected` means dated records outside the range. `code-excluded` means
-dated in-range records that do not contain a selected ICD-10 code; `uncoded` is
-the subset with no usable code. `undated` means blank or unparseable dates.
+dated in-range records that do not contain one of that sheet's selected ICD-10
+codes; `uncoded` is the subset with no usable code. `undated` means blank or
+unparseable dates.
 Undated records are always omitted from the output; `invalid` is a subset of
 `undated`.
 
@@ -40,8 +41,8 @@ Additional checks:
 - No record is in more than one of included, not selected, code-excluded, or
   undated; `uncoded` is a subset of `code-excluded`.
 - Every eligible record appears exactly once in the filtered output.
-- Every included record contains at least one selected ICD-10 code when the
-  code filter is active.
+- Every included record on a filtered sheet contains at least one of that
+  sheet's selected ICD-10 codes. Unfiltered sheets are not code-checked.
 - Original relative row order is preserved.
 - Preview counts match output counts.
 - Each record has a stable source identity (source row index plus normalized
@@ -92,8 +93,9 @@ Additional checks:
 - `record_partition` — every record is included, outside the date range,
   code-excluded, or undated exactly once; the four sets are disjoint and cover
   the original.
-- `code_filter_consistency` — when the ICD-10 filter is active, every included
-  output row contains at least one selected code.
+- `code_filter_consistency` — every included output row on a filtered sheet
+  contains at least one of that sheet's selected codes; unfiltered sheets are
+  skipped.
 - `record_reconciliation` — output records match the selected source rows by
   fingerprint and order.
 - `report_formula_errors` — no error values or missing cached results in the five

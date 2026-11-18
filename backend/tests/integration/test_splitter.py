@@ -160,7 +160,15 @@ def test_build_filtered_workbook_with_icd10_code_filter(
             reference_inspection,
             start_date=date(2026, 9, 1),
             end_date=date(2026, 9, 30),
-            selected_codes=["A09.9"],
+            selected_codes_by_sheet={
+                name: ["A09.9"]
+                for name in (
+                    "REGULAR '21",
+                    "POS '21",
+                    "NHTS'21",
+                    "LIFETIME '21",
+                )
+            },
         )
     finally:
         source_workbook.close()

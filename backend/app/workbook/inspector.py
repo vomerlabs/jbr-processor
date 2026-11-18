@@ -27,6 +27,7 @@ from app.workbook.icd10 import (
     SheetCodeStats,
     build_icd10_summary,
     extract_sheet_codes,
+    sorted_code_counts,
 )
 from app.workbook.io import load_workbook_safe
 from app.workbook.schema import (
@@ -399,6 +400,8 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                     icd10_coded=icd_stats.coded_records,
                     icd10_uncoded=icd_stats.uncoded_records,
                     icd10_distinct_codes=icd_stats.distinct_codes,
+                    icd10_reason=icd_stats.reason,
+                    icd10_codes=sorted_code_counts(icd_stats.counts),
                 )
             )
 

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 class PreviewRequest(BaseModel):
     start_date: date
     end_date: date
-    icd10_codes: list[str] | None = None
+    icd10_codes_by_sheet: dict[str, list[str]] | None = None
 
 
 class SheetPreview(BaseModel):
@@ -22,6 +22,7 @@ class SheetPreview(BaseModel):
     uncoded: int = 0
     undated: int
     invalid: int
+    selected_codes: list[str] = Field(default_factory=list)
 
 
 class PreviewTotals(BaseModel):
@@ -38,6 +39,5 @@ class PreviewResponse(BaseModel):
     start_date: date
     end_date: date
     code_filter_active: bool = False
-    selected_codes: list[str] = Field(default_factory=list)
     sheets: list[SheetPreview]
     totals: PreviewTotals

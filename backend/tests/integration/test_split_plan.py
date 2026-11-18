@@ -73,7 +73,7 @@ def test_invalid_range_is_rejected(reference_workbook_path, reference_inspection
             )
 
 
-def test_icd10_code_filter_full_range(
+def test_icd10_code_filter_all_sheets_full_range(
     reference_workbook_path, reference_inspection
 ) -> None:
     plan = _plan(
@@ -81,11 +81,14 @@ def test_icd10_code_filter_full_range(
         reference_inspection,
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 30),
-        selected_codes=["A09.9"],
+        selected_codes_by_sheet={
+            name: ["A09.9"] for name in (
+                "REGULAR '21", "POS '21", "NHTS'21", "LIFETIME '21"
+            )
+        },
     )
 
     assert plan.code_filter_active is True
-    assert plan.selected_codes == ("A09.9",)
     assert plan.included_total == 100
     assert plan.not_selected_total == 0
     assert plan.code_excluded_total == 1_088
@@ -93,7 +96,56 @@ def test_icd10_code_filter_full_range(
     assert plan.undated_total == 0
 
 
-def test_icd10_code_filter_intersects_date_range(
+def test_icd10_code_filter_one_sheet_leaves_others_unfiltered(
+    reference_workbook_path, reference_inspection
+) -> None:
+    plan = _plan(
+        reference_workbook_path,
+        reference_inspection,
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 30),
+        selected_codes_by_sheet={"REGULAR '21": ["A09.9"]},
+    )
+
+    assert plan.included_total == 976
+    assert plan.not_selected_total == 0
+    assert plan.code_excluded_total == 212
+    assert plan.selected_codes_by_sheet == {"REGULAR '21": ("A09.9",)}
+
+    regular = plan.sheet("REGULAR '21")
+    assert regular.included_count == 23
+    assert regular.code_excluded_count == 212
+    assert plan.sheet("POS '21").included_count == 626
+    assert plan.sheet("NHTS'21").included_count == 150
+    assert plan.sheet("LIFETIME '21").included_count == 177
+
+
+def test_icd10_independent_sheet_selections(
+    reference_workbook_path, reference_inspection
+) -> None:
+    plan = _plan(
+        reference_workbook_path,
+        reference_inspection,
+        start_date=date(2026, 9, 1),
+        end_date=date(2026, 9, 30),
+        selected_codes_by_sheet={
+            "REGULAR '21": ["A09.9"],
+            "POS '21": ["J18.92"],
+        },
+    )
+
+    assert plan.included_total == 419
+    assert plan.not_selected_total == 0
+    assert plan.code_excluded_total == 769
+    assert plan.selected_codes_by_sheet == {
+        "REGULAR '21": ("A09.9",),
+        "POS '21": ("J18.92",),
+    }
+    assert plan.sheet("NHTS'21").included_count == 150
+    assert plan.sheet("LIFETIME '21").included_count == 177
+
+
+def test_icd10_code_filter_intersects_date_range_all_sheets(
     reference_workbook_path, reference_inspection
 ) -> None:
     plan = _plan(
@@ -101,7 +153,11 @@ def test_icd10_code_filter_intersects_date_range(
         reference_inspection,
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 1),
-        selected_codes=["A09.9"],
+        selected_codes_by_sheet={
+            name: ["A09.9"] for name in (
+                "REGULAR '21", "POS '21", "NHTS'21", "LIFETIME '21"
+            )
+        },
     )
 
     assert plan.included_total == 5
@@ -125,10 +181,11 @@ def test_icd10_multi_code_cell_matches_any_code(
         reference_inspection,
         start_date=date(2026, 9, 1),
         end_date=date(2026, 9, 30),
-        selected_codes=["58600"],
+        selected_codes_by_sheet={"REGULAR '21": ["58600"]},
     )
 
-    assert plan.included_total == 17
+    assert plan.included_total == 960
+    assert plan.sheet("REGULAR '21").included_count == 7
 
 
 def test_unknown_icd10_code_is_rejected(
@@ -140,5 +197,31 @@ def test_unknown_icd10_code_is_rejected(
             reference_inspection,
             start_date=date(2026, 9, 1),
             end_date=date(2026, 9, 30),
-            selected_codes=["not-a-code"],
+            selected_codes_by_sheet={"REGULAR '21": ["not-a-code"]},
+        )
+
+
+def test_wrong_sheet_icd10_code_is_rejected(
+    reference_workbook_path, reference_inspection
+) -> None:
+    with pytest.raises(FilterError):
+        _plan(
+            reference_workbook_path,
+            reference_inspection,
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 9, 30),
+            selected_codes_by_sheet={"REGULAR '21": ["11043"]},
+        )
+
+
+def test_unknown_sheet_is_rejected(
+    reference_workbook_path, reference_inspection
+) -> None:
+    with pytest.raises(FilterError):
+        _plan(
+            reference_workbook_path,
+            reference_inspection,
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 9, 30),
+            selected_codes_by_sheet={"PHIC SUM": ["A09.9"]},
         )

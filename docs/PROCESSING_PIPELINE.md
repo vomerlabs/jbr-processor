@@ -8,8 +8,8 @@ filtered workbook.
 1. For multi-workbook jobs, merge the uploaded sources in order into one
    combined workbook, repair report references, recalculate it, and inspect it.
 2. Build a filter plan from the inspected source, the requested dates, and the
-   optional ICD-10 code selection.
-3. Omit records outside the date range, records excluded by the ICD-10
+   optional per-sheet ICD-10 selections.
+3. Omit records outside the date range, records excluded by a sheet's ICD-10
    selection, and records with blank or invalid dates; count each in the
    preview. Padded template rows are not records and are omitted by the
    rebuild.
@@ -27,9 +27,9 @@ filtered workbook.
 10. Set `fullCalcOnLoad` and save the openpyxl-built file.
 11. Recalculate the output with LibreOffice in a unique profile.
 12. Inject the recalculated cached values into the openpyxl-built file.
-13. Validate structure, records, ICD-10 filter consistency, formulas, errors,
-    input totals, report layout, and — when the filter selects every record —
-    full-range report identity.
+13. Validate structure, records, per-sheet ICD-10 filter consistency, formulas,
+    errors, input totals, report layout, and — when the filter selects every
+    record — full-range report identity.
 14. Set the job to `completed` on pass/warning, or `validation_failed` on a
     critical failure.
 15. Enable the download only for `completed` jobs whose validation allows it.

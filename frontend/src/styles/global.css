@@ -347,6 +347,73 @@ a:focus-visible {
   margin: 8px 0 4px;
 }
 
+.icd-sheets {
+  display: grid;
+  gap: 10px;
+}
+
+.icd-sheet {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-muted);
+}
+
+.icd-sheet[open] {
+  background: var(--surface);
+}
+
+.icd-sheet-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+  font-weight: 650;
+}
+
+.icd-sheet-summary::-webkit-details-marker {
+  display: none;
+}
+
+.icd-sheet-summary::before {
+  content: "▸";
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.icd-sheet[open] > .icd-sheet-summary::before {
+  transform: rotate(90deg);
+}
+
+.icd-sheet-name {
+  font-weight: 700;
+}
+
+.icd-sheet-meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 400;
+}
+
+.icd-sheet-body {
+  padding: 0 12px 12px;
+}
+
+.icd-sheet-body .icd-list {
+  max-height: 240px;
+  background: #ffffff;
+}
+
+.icd-sheet-selection {
+  margin: 8px 0 0;
+}
+
+.icd-sheet-body .alert {
+  margin: 0;
+}
+
 button,
 .button {
   display: inline-flex;

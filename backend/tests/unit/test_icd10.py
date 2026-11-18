@@ -12,9 +12,11 @@ from app.workbook.icd10 import (
     SheetCodeStats,
     build_icd10_summary,
     extract_sheet_codes,
+    finalize_sheet_stats,
     normalize_code,
     normalize_selected_codes,
     parse_codes,
+    sorted_code_counts,
 )
 
 
@@ -188,38 +190,79 @@ def test_build_summary_missing_sheet_disables_filtering() -> None:
     assert summary.available is False
     assert summary.codes == []
     assert summary.reason is not None
-    assert "missing" in summary.reason.lower()
+    assert "unavailable" in summary.reason.lower()
     assert len(warnings) == 3
 
 
-def test_build_summary_caps_distinct_codes(monkeypatch) -> None:
+def test_finalize_sheet_stats_caps_one_sheet(monkeypatch) -> None:
     monkeypatch.setattr(icd10, "MAX_DISTINCT_CODES", 1)
+    stats = SheetCodeStats(
+        available=True,
+        header_row=3,
+        coded_records=2,
+        uncoded_records=0,
+        distinct_codes=2,
+        counts=Counter({"A09.9": 1, "J18.92": 1}),
+    )
+
+    finalized = finalize_sheet_stats(stats)
+    assert finalized.available is False
+    assert finalized.counts == Counter()
+    assert finalized.distinct_codes == 2
+    assert finalized.coded_records == 2
+    assert finalized.reason is not None
+    assert "1 distinct" in finalized.reason
+
+
+def test_build_summary_records_per_sheet_unavailable_reason() -> None:
     stats = {
-        name: SheetCodeStats(
+        "REGULAR '21": SheetCodeStats(
             available=True,
             header_row=3,
             coded_records=1,
             uncoded_records=0,
             distinct_codes=1,
             counts=Counter({"A09.9": 1}),
-        )
-        for name in ("REGULAR '21", "POS '21", "NHTS'21", "LIFETIME '21")
+        ),
+        "POS '21": SheetCodeStats(
+            available=False,
+            header_row=None,
+            coded_records=0,
+            uncoded_records=0,
+            distinct_codes=0,
+            reason="POS header missing.",
+        ),
+        "NHTS'21": SheetCodeStats(
+            available=True,
+            header_row=3,
+            coded_records=0,
+            uncoded_records=0,
+            distinct_codes=0,
+        ),
+        "LIFETIME '21": SheetCodeStats(
+            available=True,
+            header_row=3,
+            coded_records=0,
+            uncoded_records=0,
+            distinct_codes=0,
+        ),
     }
-    stats["POS '21"] = SheetCodeStats(
-        available=True,
-        header_row=3,
-        coded_records=1,
-        uncoded_records=0,
-        distinct_codes=1,
-        counts=Counter({"J18.92": 1}),
-    )
 
     summary, warnings = build_icd10_summary(stats)
     assert summary.available is False
     assert summary.codes == []
-    assert summary.distinct_codes == 2
-    assert any("more than 1 distinct" in warning for warning in warnings)
     assert summary.reason is not None
+    assert "POS '21" in summary.reason
+    assert any("POS '21" in warning for warning in warnings)
+
+
+def test_sorted_code_counts_orders_by_frequency_then_code() -> None:
+    ordered = sorted_code_counts({"B": 1, "A": 3, "C": 3})
+    assert [(item.code, item.records) for item in ordered] == [
+        ("A", 3),
+        ("C", 3),
+        ("B", 1),
+    ]
 
 
 def test_empty_summary_defaults() -> None:

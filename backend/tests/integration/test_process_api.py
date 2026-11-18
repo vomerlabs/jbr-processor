@@ -159,7 +159,7 @@ def test_process_endpoint_with_icd10_filter(
     payload = {
         "start_date": "2026-09-01",
         "end_date": "2026-09-30",
-        "icd10_codes": ["A09.9"],
+        "icd10_codes_by_sheet": {"REGULAR '21": ["A09.9"]},
     }
     response = client.post(f"/api/v1/jobs/{job_id}/process", json=payload)
     assert response.status_code == 202, response.text
@@ -176,16 +176,21 @@ def test_process_endpoint_with_icd10_filter(
     assert status["status"] == "completed", status
     assert status["validation"]["status"] == "pass"
     summary = status["process_summary"]
-    assert summary["icd10_codes"] == ["A09.9"]
+    assert summary["code_filter_active"] is True
     assert summary["totals"] == {
         "original": 1_188,
-        "included": 100,
+        "included": 976,
         "not_selected": 0,
-        "code_excluded": 1_088,
+        "code_excluded": 212,
         "uncoded": 0,
         "undated": 0,
         "invalid": 0,
     }
+    sheets = {sheet["name"]: sheet for sheet in summary["sheets"]}
+    assert sheets["REGULAR '21"]["selected_codes"] == ["A09.9"]
+    assert sheets["REGULAR '21"]["included"] == 23
+    assert sheets["POS '21"]["selected_codes"] == []
+    assert sheets["POS '21"]["included"] == 626
 
     response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
     assert response.status_code == 200, response.text
@@ -193,11 +198,13 @@ def test_process_endpoint_with_icd10_filter(
     downloaded.write_bytes(response.content)
     workbook = openpyxl.load_workbook(downloaded, data_only=False)
     try:
-        for sheet in summary["sheets"]:
-            worksheet = workbook[sheet["name"]]
-            for offset in range(sheet["included"]):
-                value = worksheet.cell(row=4 + offset, column=3).value
-                assert "A09.9" in set(parse_codes(value))
+        regular = workbook["REGULAR '21"]
+        for offset in range(sheets["REGULAR '21"]["included"]):
+            value = regular.cell(row=4 + offset, column=3).value
+            assert "A09.9" in set(parse_codes(value))
+        pos = workbook["POS '21"]
+        assert pos["A4"].value is not None
+        assert pos["B4"].value is not None
     finally:
         workbook.close()
 

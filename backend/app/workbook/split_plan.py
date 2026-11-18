@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -76,7 +76,9 @@ class SheetSplitPlan:
 class SplitPlan:
     start_date: date
     end_date: date
-    selected_codes: tuple[str, ...] = ()
+    selected_codes_by_sheet: dict[str, tuple[str, ...]] = field(
+        default_factory=dict
+    )
     sheets: list[SheetSplitPlan] = field(default_factory=list)
 
     @property
@@ -109,7 +111,7 @@ class SplitPlan:
 
     @property
     def code_filter_active(self) -> bool:
-        return bool(self.selected_codes)
+        return any(self.selected_codes_by_sheet.values())
 
     def sheet(self, name: str) -> SheetSplitPlan:
         for sheet in self.sheets:
@@ -118,29 +120,60 @@ class SplitPlan:
         raise KeyError(name)
 
 
-def validate_selected_codes(
+def validate_selected_codes_by_sheet(
     inspection: WorkbookInspection,
-    values: Iterable[str] | None,
-) -> tuple[str, ...]:
-    """Normalize and validate an ICD-10 selection against the inspection."""
+    values: Mapping[str, Iterable[str]] | None,
+) -> dict[str, tuple[str, ...]]:
+    """Normalize and validate per-sheet ICD-10 selections."""
 
-    selected = normalize_selected_codes(values)
-    if not selected:
-        return ()
-
-    if len(selected) > MAX_SELECTED_CODES:
+    if not values:
+        return {}
+    if not isinstance(values, Mapping):
         raise FilterError(
-            f"Select at most {MAX_SELECTED_CODES} ICD-10 codes at a time."
+            "ICD-10 code filters must be grouped by input sheet."
         )
-    if not inspection.icd10.available:
-        raise FilterError("ICD-10 code filtering is not available for this workbook.")
 
-    known = {item.code for item in inspection.icd10.codes}
-    if any(code not in known for code in selected):
+    unknown = sorted(name for name in values if name not in INPUT_SHEETS)
+    if unknown:
         raise FilterError(
-            "One or more selected ICD-10 codes are not present in the uploaded workbook."
+            "ICD-10 code filtering is not supported for: " + ", ".join(unknown)
         )
-    return selected
+
+    summaries = {summary.name: summary for summary in inspection.input_sheets}
+    normalized: dict[str, tuple[str, ...]] = {}
+    for sheet_name in INPUT_SHEETS:
+        if sheet_name not in values:
+            continue
+        selected = normalize_selected_codes(values[sheet_name])
+        if not selected:
+            continue
+        if len(selected) > MAX_SELECTED_CODES:
+            raise FilterError(
+                f"Select at most {MAX_SELECTED_CODES} ICD-10 codes for "
+                f"sheet '{sheet_name}'."
+            )
+
+        summary = summaries.get(sheet_name)
+        if summary is None or not summary.icd10_available:
+            detail = (
+                summary.icd10_reason
+                if summary is not None and summary.icd10_reason
+                else "ICD-10 filtering is unavailable."
+            )
+            raise FilterError(
+                f"ICD-10 filtering is not available for sheet '{sheet_name}': "
+                f"{detail}"
+            )
+
+        known = {item.code for item in summary.icd10_codes}
+        if any(code not in known for code in selected):
+            raise FilterError(
+                "One or more selected ICD-10 codes are not present on sheet "
+                f"'{sheet_name}'."
+            )
+        normalized[sheet_name] = tuple(sorted(selected))
+
+    return normalized
 
 
 def build_split_plan(
@@ -149,17 +182,22 @@ def build_split_plan(
     *,
     start_date: date,
     end_date: date,
-    selected_codes: Iterable[str] | None = None,
+    selected_codes_by_sheet: Mapping[str, Iterable[str]] | None = None,
 ) -> SplitPlan:
     validate_range(start_date, end_date)
-    normalized_codes = validate_selected_codes(inspection, selected_codes)
-    selected_set = frozenset(normalized_codes)
+    normalized_by_sheet = validate_selected_codes_by_sheet(
+        inspection, selected_codes_by_sheet
+    )
+    selected_sets = {
+        sheet: frozenset(codes)
+        for sheet, codes in normalized_by_sheet.items()
+    }
 
     summaries = {summary.name: summary for summary in inspection.input_sheets}
     plan = SplitPlan(
         start_date=start_date,
         end_date=end_date,
-        selected_codes=normalized_codes,
+        selected_codes_by_sheet=normalized_by_sheet,
     )
 
     for sheet_name in INPUT_SHEETS:
@@ -167,6 +205,7 @@ def build_split_plan(
         worksheet = workbook[sheet_name]
         sheet_plan = SheetSplitPlan(sheet=sheet_name)
         included_dates: dict[int, date] = {}
+        selected_set = selected_sets.get(sheet_name, frozenset())
 
         for row in range(summary.data_start_row, summary.data_end_row + 1):
             if not row_has_record(worksheet, row):
@@ -223,7 +262,7 @@ def build_split_plan_from_index(
     *,
     start_date: date,
     end_date: date,
-    selected_codes: Iterable[str] | None = None,
+    selected_codes_by_sheet: Mapping[str, Iterable[str]] | None = None,
 ) -> SplitPlan:
     """Build the same plan from the compact record index.
 
@@ -232,13 +271,18 @@ def build_split_plan_from_index(
     """
 
     validate_range(start_date, end_date)
-    normalized_codes = validate_selected_codes(inspection, selected_codes)
-    selected_set = frozenset(normalized_codes)
+    normalized_by_sheet = validate_selected_codes_by_sheet(
+        inspection, selected_codes_by_sheet
+    )
+    selected_sets = {
+        sheet: frozenset(codes)
+        for sheet, codes in normalized_by_sheet.items()
+    }
 
     plan = SplitPlan(
         start_date=start_date,
         end_date=end_date,
-        selected_codes=normalized_codes,
+        selected_codes_by_sheet=normalized_by_sheet,
     )
 
     for sheet_name in INPUT_SHEETS:
@@ -249,6 +293,7 @@ def build_split_plan_from_index(
         sheet_index = index.sheet(sheet_name)
         sheet_plan = SheetSplitPlan(sheet=sheet_name)
         included_dates: dict[int, date] = {}
+        selected_set = selected_sets.get(sheet_name, frozenset())
 
         for record in sheet_index.records:
             row = record.row

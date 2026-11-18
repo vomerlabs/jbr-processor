@@ -119,6 +119,22 @@ def test_inspection_matches_verified_baseline(reference_workbook_path: Path) -> 
     }
     for name, distinct in expected_icd.items():
         assert summaries[name].icd10_available is True
+        assert summaries[name].icd10_reason is None
         assert summaries[name].icd10_distinct_codes == distinct
+        assert len(summaries[name].icd10_codes) == distinct
         assert summaries[name].icd10_coded == summaries[name].records
         assert summaries[name].icd10_uncoded == 0
+
+    per_sheet_counts = {
+        name: {item.code: item.records for item in summaries[name].icd10_codes}
+        for name in expected_icd
+    }
+    assert per_sheet_counts["REGULAR '21"]["A09.9"] == 23
+    assert per_sheet_counts["POS '21"]["A09.9"] == 59
+    assert per_sheet_counts["NHTS'21"]["A09.9"] == 13
+    assert per_sheet_counts["LIFETIME '21"]["A09.9"] == 5
+    assert per_sheet_counts["REGULAR '21"]["J18.92"] == 28
+    assert per_sheet_counts["POS '21"]["J18.92"] == 69
+    assert per_sheet_counts["REGULAR '21"]["99460"] == 33
+    assert per_sheet_counts["POS '21"]["99460"] == 77
+    assert "99460" not in per_sheet_counts["LIFETIME '21"]

@@ -142,8 +142,11 @@ def test_preview_counts(real_job) -> None:
     assert response.json()["error"]["code"] == "invalid_filter"
 
 
+ALL_INPUT_SHEETS = ("REGULAR '21", "POS '21", "NHTS'21", "LIFETIME '21")
+
+
 @pytest.mark.integration
-def test_preview_icd10_code_filter(real_job) -> None:
+def test_preview_per_sheet_icd10_filters(real_job) -> None:
     client, body, _ = real_job
     job_id = body["job_id"]
 
@@ -152,18 +155,70 @@ def test_preview_icd10_code_filter(real_job) -> None:
         json={
             "start_date": "2026-09-01",
             "end_date": "2026-09-30",
-            "icd10_codes": ["A09.9"],
+            "icd10_codes_by_sheet": {
+                name: ["A09.9"] for name in ALL_INPUT_SHEETS
+            },
         },
     )
     assert response.status_code == 200, response.text
     preview = response.json()
     assert preview["code_filter_active"] is True
-    assert preview["selected_codes"] == ["A09.9"]
     assert preview["totals"] == {
         "original": 1_188,
         "included": 100,
         "not_selected": 0,
         "code_excluded": 1_088,
+        "uncoded": 0,
+        "undated": 0,
+        "invalid": 0,
+    }
+    sheets = {sheet["name"]: sheet for sheet in preview["sheets"]}
+    for name in ALL_INPUT_SHEETS:
+        assert sheets[name]["selected_codes"] == ["A09.9"]
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes_by_sheet": {"REGULAR '21": ["A09.9"]},
+        },
+    )
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert preview["totals"] == {
+        "original": 1_188,
+        "included": 976,
+        "not_selected": 0,
+        "code_excluded": 212,
+        "uncoded": 0,
+        "undated": 0,
+        "invalid": 0,
+    }
+    sheets = {sheet["name"]: sheet for sheet in preview["sheets"]}
+    assert sheets["REGULAR '21"]["included"] == 23
+    assert sheets["REGULAR '21"]["code_excluded"] == 212
+    assert sheets["REGULAR '21"]["selected_codes"] == ["A09.9"]
+    assert sheets["POS '21"]["included"] == 626
+    assert sheets["POS '21"]["selected_codes"] == []
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes_by_sheet": {
+                "REGULAR '21": ["A09.9"],
+                "POS '21": ["J18.92"],
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["totals"] == {
+        "original": 1_188,
+        "included": 419,
+        "not_selected": 0,
+        "code_excluded": 769,
         "uncoded": 0,
         "undated": 0,
         "invalid": 0,
@@ -174,12 +229,13 @@ def test_preview_icd10_code_filter(real_job) -> None:
         json={
             "start_date": "2026-09-01",
             "end_date": "2026-09-01",
-            "icd10_codes": ["A09.9"],
+            "icd10_codes_by_sheet": {
+                name: ["A09.9"] for name in ALL_INPUT_SHEETS
+            },
         },
     )
     assert response.status_code == 200, response.text
-    preview = response.json()
-    assert preview["totals"] == {
+    assert response.json()["totals"] == {
         "original": 1_188,
         "included": 5,
         "not_selected": 1_141,
@@ -194,7 +250,29 @@ def test_preview_icd10_code_filter(real_job) -> None:
         json={
             "start_date": "2026-09-01",
             "end_date": "2026-09-30",
-            "icd10_codes": ["not-a-code"],
+            "icd10_codes_by_sheet": {"REGULAR '21": ["not-a-code"]},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_filter"
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes_by_sheet": {"REGULAR '21": ["11043"]},
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid_filter"
+
+    response = client.post(
+        f"/api/v1/jobs/{job_id}/preview",
+        json={
+            "start_date": "2026-09-01",
+            "end_date": "2026-09-30",
+            "icd10_codes_by_sheet": {"PHIC SUM": ["A09.9"]},
         },
     )
     assert response.status_code == 422
@@ -209,7 +287,7 @@ def test_process_rejects_unknown_icd10_code(real_job) -> None:
         json={
             "start_date": "2026-09-01",
             "end_date": "2026-09-30",
-            "icd10_codes": ["not-a-code"],
+            "icd10_codes_by_sheet": {"REGULAR '21": ["not-a-code"]},
         },
     )
     assert response.status_code == 422

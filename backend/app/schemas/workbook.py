@@ -20,6 +20,11 @@ class SheetCheck(BaseModel):
     position: int | None = None
 
 
+class Icd10CodeCount(BaseModel):
+    code: str
+    records: int
+
+
 class InputSheetSummary(BaseModel):
     name: str
     header_row: int
@@ -41,11 +46,8 @@ class InputSheetSummary(BaseModel):
     icd10_coded: int = 0
     icd10_uncoded: int = 0
     icd10_distinct_codes: int = 0
-
-
-class Icd10CodeCount(BaseModel):
-    code: str
-    records: int
+    icd10_reason: str | None = None
+    icd10_codes: list[Icd10CodeCount] = Field(default_factory=list)
 
 
 class Icd10Summary(BaseModel):

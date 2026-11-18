@@ -6,10 +6,11 @@ import Icd10Filter from "./Icd10Filter.astro";
 <section class="card hidden" id="filter-card">
   <h2>Filter records</h2>
   <p class="lead">
-    Start and end dates are inclusive. Optionally select one or more ICD-10
-    codes extracted from column C; a record must pass both filters. Records
-    without a usable DATE TRANSMITTED are omitted automatically. Reprocess with
-    different dates or codes to extract another subset.
+    Start and end dates are inclusive and apply to every input sheet. Each sheet
+    also has its own optional ICD-10 code filter; leave a sheet's list unchecked
+    to keep all of its dated records. Records without a usable DATE TRANSMITTED
+    are omitted automatically. Reprocess with different dates or code
+    selections to extract another subset.
   </p>
 
   <form id="filter-form" novalidate>

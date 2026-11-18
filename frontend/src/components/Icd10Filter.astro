@@ -1,51 +1,38 @@
 ---
-// ICD-10 code filter controls. The checkbox list is populated by job.ts from
-// the inspection result returned for the uploaded workbook.
+// Per-sheet ICD-10 code filter controls. The sheet sections and checkbox lists
+// are populated by job.ts from the inspection result returned for the workbook.
 ---
 
 <fieldset class="icd-filter" id="icd-filter">
   <legend>
-    ICD-10 code filter
-    <span class="badge neutral" id="icd-selected-count">All codes</span>
+    ICD-10 code filters
+    <span class="badge neutral" id="icd-selected-count">
+      All sheets unfiltered
+    </span>
   </legend>
 
   <p class="lead">
-    Codes are extracted from column C on every upload. Leave everything
-    unchecked to keep all records; select one or more codes to keep only records
-    whose column C contains any selected code.
+    Each input sheet has its own code list. Leave a sheet's list unchecked to
+    keep all of its dated records. Selecting codes on one sheet does not affect
+    the others.
   </p>
 
   <div class="alert warning hidden" id="icd-unavailable" role="status"></div>
 
-  <div id="icd-controls">
-    <div class="icd-controls">
-      <input
-        type="search"
-        id="icd-search"
-        placeholder="Search ICD-10 codes…"
-        aria-label="Search ICD-10 codes"
-        autocomplete="off"
-      />
-      <button type="button" class="ghost" id="icd-select-visible">
-        Select visible
-      </button>
-      <button type="button" class="ghost" id="icd-clear">Clear</button>
-    </div>
+  <div id="icd-sheets" class="icd-sheets"></div>
 
-    <div
-      class="icd-list"
-      id="icd-list"
-      role="group"
-      aria-label="ICD-10 codes"
-    ></div>
-
-    <p class="hint" id="icd-selection-summary" aria-live="polite">
-      No codes selected — all records pass the ICD-10 step.
-    </p>
-    <p class="hint">
-      Counts are records. A record with multiple codes counts once under each
-      code. Values are split on /, +, ;, comma, |, and spaces. Records with no
-      ICD-10 code are omitted only while a code filter is active.
-    </p>
+  <div class="actions">
+    <button type="button" class="ghost" id="icd-clear-all" disabled>
+      Clear all sheets
+    </button>
+    <span class="hint" id="icd-selection-summary" aria-live="polite">
+      No per-sheet ICD-10 filters selected.
+    </span>
   </div>
+
+  <p class="hint">
+    Counts are records. A record with multiple codes counts once under each
+    code. Values are split on /, +, ;, comma, |, and spaces. Records with no
+    ICD-10 code are omitted only on sheets where a code filter is active.
+  </p>
 </fieldset>
