@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Lint
+        run: cd backend && ruff check .
+      - name: Test
+        run: cd backend && pytest -m "not lo" -q
+      - name: Check smoke script syntax
+        run: bash -n scripts/smoke_api.sh
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: cd frontend && npm ci
+      - name: Type check
+        run: cd frontend && npm run check
+      - name: Build
+        run: cd frontend && PUBLIC_API_BASE_URL=/api/v1 npm run build
+      - name: Verify sessions are disabled
+        run: |
+          if grep -Rq '"sessionConfig":' frontend/dist/server; then
+            echo "Astro session configuration was bundled; set session: false."
+            exit 1
+          fi
+          if grep -Rq 'fs-lite' frontend/dist/server; then
+            echo "Astro filesystem session driver was bundled; set session: false."
+            exit 1
+          fi
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare environment
+        run: cp .env.compose.example .env
+      - name: Validate Compose files
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.local.yml config --quiet
+      - name: Build images
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml build
+      - name: Start stack
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d
+      - name: Wait for health
+        run: |
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8527/api/v1/health > /tmp/health.json; then
+              break
+            fi
+            sleep 2
+          done
+          cat /tmp/health.json
+          python3 -c "import json; d=json.load(open('/tmp/health.json')); assert d['status'] == 'ok' and d['libreoffice_available'] is True and d['temp_root_writable'] is True, d"
+      - name: Verify frontend
+        run: curl -fsS http://127.0.0.1:8527/ | grep -q "JBR Workbook Processor"
+      - name: Verify LibreOffice runs in the container
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml exec -T backend soffice --version
+      - name: Verify backend runs as non-root
+        run: test "$(docker compose -f docker-compose.yml -f docker-compose.local.yml exec -T backend id -u)" = "10001"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml logs --no-color || true
+      - name: Tear down
+        if: always()
+        run: docker compose -f docker-compose.yml -f docker-compose.local.yml down -v || true

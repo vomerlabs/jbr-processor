@@ -1,5 +1,5 @@
 export const API_BASE = (
-  import.meta.env.PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1"
+  import.meta.env.PUBLIC_API_BASE_URL ?? "http://localhost:8528/api/v1"
 ).replace(/\/+$/, "");
 
 export type JobStatus =

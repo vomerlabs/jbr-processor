@@ -6,9 +6,12 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
+from app.core.config import Settings
 from app.core.security import sha256_file
+from app.main import create_app
 
 XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -18,7 +21,30 @@ XLSX_CONTENT_TYPE = (
 def test_health(client) -> None:
     response = client.get("/api/v1/health")
     assert response.status_code == 200
-    assert response.json()["status"] == "ok"
+    body = response.json()
+    assert body["status"] == "ok"
+    assert isinstance(body["libreoffice_available"], bool)
+    assert isinstance(body["temp_root_writable"], bool)
+
+
+def test_heavy_work_semaphore_is_configured(client) -> None:
+    assert client.app.state.job_semaphore is not None
+
+
+def test_default_merge_file_limit_is_six(client) -> None:
+    assert client.app.state.settings.max_merge_files == 6
+
+
+def test_require_libreoffice_fails_startup(tmp_path: Path) -> None:
+    settings = Settings(
+        temp_root=tmp_path / "jobs",
+        require_libreoffice=True,
+        lo_binary="jbr-definitely-missing-soffice",
+    )
+    app = create_app(settings)
+    with pytest.raises(RuntimeError):
+        with TestClient(app):
+            pass
 
 
 def test_unknown_job_returns_safe_404(client) -> None:

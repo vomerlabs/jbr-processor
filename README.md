@@ -10,7 +10,8 @@ To extract another subset, reprocess the same job with different dates or
 ICD-10 codes. The excluded/complement workbook is not produced.
 
 This repository contains the backend, workbook processing engine, validation
-gates, and Astro frontend. Deployment and user acceptance testing remain.
+gates, Astro frontend, Docker Compose deployment stack, and CI. User acceptance
+testing and release remain.
 
 ## Status
 
@@ -27,19 +28,35 @@ gates, and Astro frontend. Deployment and user acceptance testing remain.
 - Phase 6: merged multi-workbook upload and single filtered output.
 - Per-sheet ICD-10 code extraction from column C and independent searchable
   filters combined with the global date range.
-- Later phases: deployment and user acceptance testing.
+- Deployment: Docker Compose stack, container health checks, CI, generic
+  deployment guide below, and a separate Dokploy/Traefik guide.
+- Later phases: user acceptance testing and release.
 
 ## Quick start
 
 ### Requirements
 
-- Python 3.12 or newer
-- Node.js 22 or newer
-- LibreOffice with `soffice` on `PATH`
-- The supported JBR workbook at `reference/JBR_WORKBOOK.xlsx`
+**Local development**
 
-LibreOffice is required for processing and for multi-workbook uploads, because
-the merged source is recalculated before inspection.
+- Python 3.12 or newer (`requires-python` in `backend/pyproject.toml`)
+- Node.js 22.23.4 or newer with npm 9.6.5 or newer (Astro 7 engine requirement)
+- LibreOffice with `soffice` on `PATH`
+- The supported JBR workbook at `reference/JBR_WORKBOOK.xlsx` for tests and UAT
+
+LibreOffice is required locally for processing and multi-workbook uploads,
+because openpyxl does not calculate formulas and the merged source is
+recalculated before inspection.
+
+**Docker / Dokploy deployment**
+
+- Docker Engine and Docker Compose v2 on the build host
+- At least 2 vCPU, 8 GB RAM, and 20 GB free disk; increase these for large
+  workbooks or concurrent users
+- No host Python, Node.js, or LibreOffice installation is required
+
+The images pin Python 3.13, Node.js 24, LibreOffice 25.2, and the report fonts.
+The application containers do not need outbound network access at runtime;
+Dokploy/build hosts need it only while pulling and building images.
 
 ### One-time setup
 
@@ -51,7 +68,7 @@ python3 -m venv .venv
 
 cd frontend
 npm install
-cp .env.example .env   # optional; defaults to http://localhost:8000/api/v1
+cp .env.example .env   # optional; defaults to http://localhost:8528/api/v1
 ```
 
 ### Start the backend
@@ -60,10 +77,10 @@ Terminal 1:
 
 ```bash
 cd backend
-../.venv/bin/uvicorn app.main:app --reload --port 8000
+../.venv/bin/uvicorn app.main:app --reload --port 8528
 ```
 
-Health check: <http://localhost:8000/api/v1/health>
+Health check: <http://localhost:8528/api/v1/health>
 
 ### Start the frontend
 
@@ -74,9 +91,9 @@ cd frontend
 npm run dev
 ```
 
-Open <http://localhost:4321>.
+Open <http://localhost:8529>.
 
-The backend defaults to `JBR_FRONTEND_ORIGIN=http://localhost:4321`. If you use
+The backend defaults to `JBR_FRONTEND_ORIGIN=http://localhost:8529`. If you use
 a different frontend origin, set that variable and restart the backend.
 
 ### Browser workflow
@@ -156,13 +173,13 @@ worker, avoid concurrent uploads/processing, and keep
 ```bash
 # Single workbook upload
 curl -s -F "file=@reference/JBR_WORKBOOK.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
-  http://localhost:8000/api/v1/workbooks
+  http://localhost:8528/api/v1/workbooks
 
 # Multiple workbook upload (merged in order)
 curl -s \
   -F "files=@first.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
   -F "files=@second.xlsx;type=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" \
-  http://localhost:8000/api/v1/workbooks
+  http://localhost:8528/api/v1/workbooks
 
 # Use the returned job_id
 JOB=your-job-id
@@ -177,17 +194,17 @@ cat > payload.json <<'JSON'
 }
 JSON
 
-curl -s -X POST "http://localhost:8000/api/v1/jobs/$JOB/preview" \
+curl -s -X POST "http://localhost:8528/api/v1/jobs/$JOB/preview" \
   -H 'Content-Type: application/json' \
   -d @payload.json
 
-curl -s -X POST "http://localhost:8000/api/v1/jobs/$JOB/process" \
+curl -s -X POST "http://localhost:8528/api/v1/jobs/$JOB/process" \
   -H 'Content-Type: application/json' \
   -d @payload.json
 
-curl -s "http://localhost:8000/api/v1/jobs/$JOB/status"
+curl -s "http://localhost:8528/api/v1/jobs/$JOB/status"
 
-curl -OJ "http://localhost:8000/api/v1/jobs/$JOB/downloads/included"
+curl -OJ "http://localhost:8528/api/v1/jobs/$JOB/downloads/included"
 ```
 
 Replace `YYYY-MM-DD` with dates from the inspection result.
@@ -220,8 +237,12 @@ Frontend checks:
 ```bash
 cd frontend
 npm run check
-npm run build
+PUBLIC_API_BASE_URL=/api/v1 npm run build
 ```
+
+CI (`.github/workflows/ci.yml`) runs backend lint/tests on Python 3.12 and 3.13,
+the frontend check/build, and a Docker Compose smoke test on pushes and pull
+requests.
 
 ### Test fixture
 
@@ -235,12 +256,98 @@ must never be committed.
 |---|---|
 | CORS error | Set `JBR_FRONTEND_ORIGIN` to the exact frontend origin and restart the backend. |
 | `soffice` not found | Install LibreOffice or set `JBR_LO_BINARY`. |
-| Port conflict | Change the backend port and `PUBLIC_API_BASE_URL`, then restart both. |
+| Port conflict | Local dev uses backend `8528`, frontend `8529`, and Docker gateway `8527`. Change the matching value and `PUBLIC_API_BASE_URL`/`GATEWAY_PORT`, then restart. |
 | Upload rejected | Use `.xlsx` (not `.xlsm`) and stay under the per-file and total size limits. |
-| Multi-upload rejected | Use at most 12 files, 25 MB each, and 100 MB total by default. |
+| Multi-upload rejected | Use at most 6 files, 25 MB each, and 100 MB total by default. |
 | Column total mismatch | Edit only the `SUM` range in the listed `GRAND TOTAL` cells; end at the last record or the row above `GRAND TOTAL`, keeping any rounding adjustment. |
 | Job expired | Upload again; default retention is 4 hours. |
-| Temporary files | Stored under `JBR_TEMP_ROOT` (`/tmp/jbr-processor` by default). |
+| Container unhealthy | Check `docker compose logs backend`; the healthcheck requires `soffice` and a writable `/data/jobs`. |
+| Volume permission denied | Ensure `/data/jobs` is writable by uid `10001`, or recreate the `jbr-data` volume. |
+| 502 from the gateway | Check that backend/frontend are healthy and on the internal network. |
+| 413 upload error | Raise the gateway `client_max_body_size` and any upstream proxy limit above `JBR_MAX_TOTAL_UPLOAD_MB`. |
+| Temporary files | Stored under `JBR_TEMP_ROOT` (`/tmp/jbr-processor` locally, `/data/jobs` in Docker). |
+
+## Deployment
+
+The container stack uses app-specific ports rather than the usual framework
+defaults:
+
+| Component | Port | Exposure |
+|---|---|---|
+| `gateway` (nginx) | `8527` | Loopback for a generic host; Traefik target in Dokploy |
+| `backend` (FastAPI) | `8528` | Internal only |
+| `frontend` (Astro) | `8529` | Internal only |
+
+Only `8527` should be reachable from outside the Docker network. Never publish
+`8528` or `8529`.
+
+### Docker Compose on a generic host
+
+Requirements: Docker Engine, Docker Compose v2, 2+ vCPU, 8 GB RAM, and about
+20 GB of disk. The backend image installs LibreOffice; the host does not need
+it.
+
+1. Create the environment file:
+
+   ```bash
+   cp .env.compose.example .env
+   ```
+
+   Set `JBR_FRONTEND_ORIGIN` to the public origin. For a local smoke test,
+   `http://localhost:8527` is sufficient.
+
+2. Build and start the stack. The base compose file publishes no host ports;
+   the local override binds the gateway to loopback on `8527`:
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+   ```
+
+3. Check health:
+
+   ```bash
+   curl -fsS http://127.0.0.1:8527/api/v1/health
+   ```
+
+   The response must report `status`, `libreoffice_available: true`, and
+   `temp_root_writable: true`.
+
+4. Run an end-to-end smoke test with a test workbook:
+
+   ```bash
+   scripts/smoke_api.sh http://127.0.0.1:8527 /path/to/test-workbook.xlsx
+   ```
+
+5. Put an HTTPS reverse proxy and access control in front of
+   `127.0.0.1:8527`. The application has no built-in authentication. For
+   Dokploy and Traefik, follow
+   [docs/DOKPLOY_DEPLOYMENT.md](docs/DOKPLOY_DEPLOYMENT.md). For the acceptance
+   checklist, see [docs/UAT.md](docs/UAT.md).
+
+### Operations
+
+```bash
+# Logs
+docker compose -f docker-compose.yml -f docker-compose.local.yml logs -f backend
+
+# Rebuild after an update
+git pull
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+
+# Stop
+docker compose -f docker-compose.yml -f docker-compose.local.yml down
+```
+
+- Job metadata is held in memory. A restart or redeploy invalidates existing
+  job links; the startup sweep removes stale job directories from the volume.
+- The named volume `jbr-data` stores temporary uploads and outputs. Jobs expire
+  after `JBR_JOB_TTL_HOURS` (4 hours by default); there is no database and no
+  backup requirement.
+- Run one backend worker. Do not scale the backend service: the job store and
+  cleanup sweep assume a single process.
+- Keep `BACKEND_MEMORY` (default `4g`) sized for the largest workbook. The
+  backend serializes heavy work with `JBR_MAX_CONCURRENT_JOBS=1` by default.
+- Closing the browser does not cancel a job, but a container restart does.
 
 ## Frontend reference
 
@@ -251,9 +358,13 @@ Production build:
 
 ```bash
 cd frontend
-npm run build
+PUBLIC_API_BASE_URL=/api/v1 npm run build
 npm run start
 ```
+
+`PUBLIC_API_BASE_URL` is baked in at build time. Production uses the
+same-origin `/api/v1` path through the gateway; changing it requires rebuilding
+the frontend.
 
 The frontend uses:
 
@@ -385,16 +496,21 @@ All settings use the `JBR_` environment prefix.
 | `JBR_TEMP_ROOT` | `/tmp/jbr-processor` | Ephemeral job directory root |
 | `JBR_MAX_UPLOAD_MB` | `25` | Maximum size per upload |
 | `JBR_MAX_TOTAL_UPLOAD_MB` | `100` | Maximum combined upload size |
-| `JBR_MAX_MERGE_FILES` | `12` | Maximum files in one merged upload |
+| `JBR_MAX_MERGE_FILES` | `6` | Maximum files in one merged upload |
 | `JBR_MAX_ZIP_UNCOMPRESSED_MB` | `250` | ZIP-bomb guard per workbook |
 | `JBR_MAX_ZIP_ENTRIES` | `2000` | ZIP entry-count guard |
 | `JBR_JOB_TTL_HOURS` | `4` | Temporary file retention |
 | `JBR_CLEANUP_INTERVAL_SECONDS` | `300` | Expired-job sweep interval |
-| `JBR_FRONTEND_ORIGIN` | `http://localhost:4321` | CORS origin |
+| `JBR_FRONTEND_ORIGIN` | `http://localhost:8529` | CORS origin |
 | `JBR_LOG_LEVEL` | `INFO` | Log level |
 | `JBR_LO_BINARY` | `soffice` | LibreOffice executable |
 | `JBR_LO_TIMEOUT_SECONDS` | `300` | Recalculation timeout |
 | `JBR_VALIDATION_NUMERIC_TOLERANCE` | `0.1` | Input-total and full-range numeric tolerance |
+| `JBR_REQUIRE_LIBREOFFICE` | `false` | Fail startup when `soffice` is missing; enabled in the Compose stack |
+| `JBR_MAX_CONCURRENT_JOBS` | `1` | Serialize heavy inspection/merge/processing work; raise only with enough RAM |
+
+In the container stack, `JBR_TEMP_ROOT` is fixed to `/data/jobs`, which is the
+`jbr-data` volume. The dev default remains `/tmp/jbr-processor`.
 
 ## Privacy
 

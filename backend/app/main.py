@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import shutil
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -14,12 +16,22 @@ from app import __version__
 from app.api import downloads, jobs, preview, process, upload
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
-from app.core.logging import configure_logging
+from app.core.logging import configure_logging, log_event
 from app.schemas.job import HealthResponse
 from app.storage.cleanup import cleanup_loop, stop_task
 from app.storage.job_store import JobStore
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_runtime(settings: Settings) -> None:
+    settings.temp_root.mkdir(parents=True, exist_ok=True)
+    if not os.access(settings.temp_root, os.W_OK):
+        raise RuntimeError("JBR_TEMP_ROOT is not writable.")
+    if settings.require_libreoffice and shutil.which(settings.lo_binary) is None:
+        raise RuntimeError(
+            f"LibreOffice binary '{settings.lo_binary}' was not found."
+        )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -28,9 +40,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         configure_logging(app_settings.log_level)
-        app_settings.temp_root.mkdir(parents=True, exist_ok=True)
+        _validate_runtime(app_settings)
         app.state.settings = app_settings
+        app.state.job_semaphore = asyncio.Semaphore(
+            app_settings.max_concurrent_jobs
+        )
         app.state.job_store = JobStore(app_settings)
+        orphaned = app.state.job_store.cleanup_orphans()
+        if orphaned:
+            log_event(logger, "orphaned_jobs_removed", count=orphaned)
         app.state.tasks: set[asyncio.Task] = set()
         cleanup_task = asyncio.create_task(
             cleanup_loop(app.state.job_store, app_settings)
@@ -70,6 +88,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status="ok",
             service="jbr-workbook-processor",
             version=__version__,
+            libreoffice_available=shutil.which(app_settings.lo_binary) is not None,
+            temp_root_writable=os.access(app_settings.temp_root, os.W_OK),
         )
 
     @app.exception_handler(AppError)

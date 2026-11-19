@@ -1,0 +1,107 @@
+name: jbr-processor
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    init: true
+    environment:
+      JBR_TEMP_ROOT: /data/jobs
+      JBR_FRONTEND_ORIGIN: ${JBR_FRONTEND_ORIGIN:-http://localhost:8527}
+      JBR_MAX_UPLOAD_MB: ${JBR_MAX_UPLOAD_MB:-25}
+      JBR_MAX_TOTAL_UPLOAD_MB: ${JBR_MAX_TOTAL_UPLOAD_MB:-100}
+      JBR_MAX_MERGE_FILES: ${JBR_MAX_MERGE_FILES:-6}
+      JBR_MAX_ZIP_UNCOMPRESSED_MB: ${JBR_MAX_ZIP_UNCOMPRESSED_MB:-250}
+      JBR_MAX_ZIP_ENTRIES: ${JBR_MAX_ZIP_ENTRIES:-2000}
+      JBR_JOB_TTL_HOURS: ${JBR_JOB_TTL_HOURS:-4}
+      JBR_CLEANUP_INTERVAL_SECONDS: ${JBR_CLEANUP_INTERVAL_SECONDS:-300}
+      JBR_LOG_LEVEL: ${JBR_LOG_LEVEL:-INFO}
+      JBR_LO_BINARY: ${JBR_LO_BINARY:-soffice}
+      JBR_LO_TIMEOUT_SECONDS: ${JBR_LO_TIMEOUT_SECONDS:-300}
+      JBR_VALIDATION_NUMERIC_TOLERANCE: ${JBR_VALIDATION_NUMERIC_TOLERANCE:-0.1}
+      JBR_REQUIRE_LIBREOFFICE: ${JBR_REQUIRE_LIBREOFFICE:-true}
+      JBR_MAX_CONCURRENT_JOBS: ${JBR_MAX_CONCURRENT_JOBS:-1}
+    volumes:
+      - jbr-data:/data/jobs
+    networks:
+      - internal
+    mem_limit: ${BACKEND_MEMORY:-4g}
+    cpus: ${BACKEND_CPUS:-2}
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        PUBLIC_API_BASE_URL: /api/v1
+    restart: unless-stopped
+    init: true
+    networks:
+      - internal
+    mem_limit: ${FRONTEND_MEMORY:-1g}
+    cpus: ${FRONTEND_CPUS:-1}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8529/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *default-logging
+
+  gateway:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    expose:
+      - "8527"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - internal
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8527/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+
+networks:
+  internal:
+    internal: true
+
+volumes:
+  jbr-data:

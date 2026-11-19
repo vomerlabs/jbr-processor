@@ -10,6 +10,8 @@ htmlcov/
 
 # Environment
 .env
+.env.local
+.env.*.local
 
 # Sensitive workbook fixtures (never commit)
 reference/*.xlsx

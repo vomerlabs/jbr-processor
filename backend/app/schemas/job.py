@@ -74,3 +74,5 @@ class HealthResponse(BaseModel):
     status: str
     service: str
     version: str
+    libreoffice_available: bool = True
+    temp_root_writable: bool = True

@@ -27,13 +27,33 @@ run in the FastAPI backend.
 ## API integration
 
 `src/scripts/api.ts` contains typed wrappers for the backend endpoints. The API
-base is configured at build time:
+base is configured at build time.
+
+Local development (backend port `8528`):
 
 ```bash
-PUBLIC_API_BASE_URL=http://localhost:8000/api/v1
+PUBLIC_API_BASE_URL=http://localhost:8528/api/v1
 ```
 
-The backend must allow the frontend origin through `JBR_FRONTEND_ORIGIN`.
+Production (same origin through the gateway):
+
+```bash
+PUBLIC_API_BASE_URL=/api/v1
+```
+
+The container build sets the production value. Changing it requires rebuilding
+the frontend. The backend also allows `JBR_FRONTEND_ORIGIN` for direct
+cross-origin calls, but the normal deployment path is same-origin.
+
+## Production build
+
+The Astro server listens on port `8529` inside the container. The Docker gateway
+on `8527` proxies `/api/*` to the backend on `8528` and everything else to the
+frontend.
+
+`astro.config.mjs` sets `session: false`. The app does not use sessions, and
+Astro otherwise enables a filesystem session driver using a build-machine path.
+CI fails if that driver is bundled.
 
 ## Workflow behavior
 
@@ -114,7 +134,7 @@ Automated checks:
 ```bash
 cd frontend
 npm run check
-npm run build
+PUBLIC_API_BASE_URL=/api/v1 npm run build
 ```
 
 Manual end-to-end verification:

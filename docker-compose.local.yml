@@ -1,0 +1,10 @@
+services:
+  gateway:
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8527}:8527"
+    networks:
+      - internal
+      - edge
+
+networks:
+  edge:

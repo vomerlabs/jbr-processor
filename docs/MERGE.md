@@ -74,7 +74,7 @@ workbook and keeps the merged output visually consistent with the template.
 
 Defaults, configurable with `JBR_` settings:
 
-- 12 files per upload (`JBR_MAX_MERGE_FILES`)
+- 6 files per upload (`JBR_MAX_MERGE_FILES`)
 - 25 MB per file (`JBR_MAX_UPLOAD_MB`)
 - 100 MB total (`JBR_MAX_TOTAL_UPLOAD_MB`)
 

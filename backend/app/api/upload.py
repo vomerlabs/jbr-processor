@@ -111,9 +111,10 @@ async def upload_workbooks(
                 count=source.position,
                 size_bytes=source.size_bytes,
             ):
-                inspection, record_index = await run_in_threadpool(
-                    inspect_workbook_stream, source.path
-                )
+                async with request.app.state.job_semaphore:
+                    inspection, record_index = await run_in_threadpool(
+                        inspect_workbook_stream, source.path
+                    )
             if sha256_file(source.path) != source.checksum:
                 raise ProcessingError(
                     f"Workbook {source.position} changed during inspection."
@@ -147,17 +148,18 @@ async def upload_workbooks(
                 count=len(job.sources),
                 size_bytes=total_bytes,
             ):
-                merge_result = await run_in_threadpool(
-                    merge_workbooks,
-                    job.sources,
-                    job.directory / "combined.xlsx",
-                    job.directory / "merge-work",
-                    settings.libreoffice_profile_root,
-                    settings=settings,
-                    lo_binary=settings.lo_binary,
-                    lo_timeout_seconds=settings.lo_timeout_seconds,
-                    job_id=job.job_id,
-                )
+                async with request.app.state.job_semaphore:
+                    merge_result = await run_in_threadpool(
+                        merge_workbooks,
+                        job.sources,
+                        job.directory / "combined.xlsx",
+                        job.directory / "merge-work",
+                        settings.libreoffice_profile_root,
+                        settings=settings,
+                        lo_binary=settings.lo_binary,
+                        lo_timeout_seconds=settings.lo_timeout_seconds,
+                        job_id=job.job_id,
+                    )
             records = sum(
                 summary.records for summary in merge_result.inspection.input_sheets
             )

@@ -2,7 +2,7 @@ import { ApiError, formatBytes, uploadWorkbooks } from "./api";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 100 * 1024 * 1024;
-const MAX_FILES = 12;
+const MAX_FILES = 6;
 
 function byId<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;

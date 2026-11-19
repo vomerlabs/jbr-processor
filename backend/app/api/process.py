@@ -157,7 +157,8 @@ async def _run_processing(app, job_id: str, payload: PreviewRequest) -> None:
 
             return plan, result, validation
 
-        plan, result, validation = await run_in_threadpool(_work)
+        async with app.state.job_semaphore:
+            plan, result, validation = await run_in_threadpool(_work)
 
         if validation.status == ValidationStatus.FAIL:
             store.update(

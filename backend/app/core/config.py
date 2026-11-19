@@ -25,17 +25,19 @@ class Settings(BaseSettings):
     temp_root: Path = Field(default=Path("/tmp/jbr-processor"))
     max_upload_mb: int = Field(default=25, ge=1, le=500)
     max_total_upload_mb: int = Field(default=100, ge=1, le=2000)
-    max_merge_files: int = Field(default=12, ge=1, le=50)
+    max_merge_files: int = Field(default=6, ge=1, le=50)
     max_zip_uncompressed_mb: int = Field(default=250, ge=1, le=5000)
     max_zip_entries: int = Field(default=2000, ge=1, le=100000)
     job_ttl_hours: int = Field(default=4, ge=1, le=168)
     cleanup_interval_seconds: int = Field(default=300, ge=5, le=3600)
-    frontend_origin: str = "http://localhost:4321"
+    frontend_origin: str = "http://localhost:8529"
     log_level: str = "INFO"
     max_filename_length: int = Field(default=200, ge=16, le=512)
     lo_binary: str = "soffice"
     lo_timeout_seconds: int = Field(default=300, ge=30, le=1800)
     validation_numeric_tolerance: float = Field(default=0.1, ge=0.0, le=10.0)
+    require_libreoffice: bool = False
+    max_concurrent_jobs: int = Field(default=1, ge=1, le=10)
 
     @property
     def max_upload_bytes(self) -> int:

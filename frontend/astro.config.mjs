@@ -3,9 +3,12 @@ import node from "@astrojs/node";
 
 export default defineConfig({
   output: "server",
+  // The app does not use sessions. Astro otherwise enables a filesystem
+  // session driver and embeds a build-machine path in the server output.
+  session: false,
   adapter: node({ mode: "standalone" }),
   server: {
     host: true,
-    port: 4321,
+    port: 8529,
   },
 });

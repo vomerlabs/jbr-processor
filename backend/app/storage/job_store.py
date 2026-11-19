@@ -11,7 +11,7 @@ from pathlib import Path
 
 from app.core.config import Settings
 from app.core.errors import JobExpiredError, JobNotFoundError
-from app.core.security import new_job_id, validate_job_id
+from app.core.security import JOB_ID_RE, new_job_id, validate_job_id
 from app.schemas.job import JobStatus
 from app.schemas.validation import ValidationReport
 from app.schemas.workbook import WorkbookInspection
@@ -141,6 +141,35 @@ class JobStore:
         for job_id in expired:
             self.delete(job_id)
         return len(expired)
+
+    def cleanup_orphans(self) -> int:
+        """Remove job directories left behind by a previous process.
+
+        Job metadata is in-memory, so after a restart every directory under the
+        temp root is orphaned. Only names that match the generated job-id shape
+        are removed; unrelated directories and symlinks are left alone.
+        """
+
+        removed = 0
+        with self._lock:
+            active = set(self._jobs)
+        for entry in self.root.iterdir():
+            if entry.name in active or entry.is_symlink():
+                continue
+            if entry.name == "libreoffice-profiles" and entry.is_dir():
+                for profile in entry.iterdir():
+                    if (
+                        profile.is_dir()
+                        and not profile.is_symlink()
+                        and profile.name.startswith("lo-profile-")
+                    ):
+                        shutil.rmtree(profile, ignore_errors=True)
+                        removed += 1
+                continue
+            if entry.is_dir() and JOB_ID_RE.fullmatch(entry.name):
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += 1
+        return removed
 
     def count(self) -> int:
         with self._lock:
