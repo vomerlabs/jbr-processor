@@ -165,6 +165,48 @@ def test_incompatible_header_is_rejected(
     assert not (tmp_path / "jobs").exists() or not list((tmp_path / "jobs").iterdir())
 
 
+def test_incompatible_total_formula_reports_the_cell(
+    reference_workbook_path: Path,
+    total_range_mismatch_workbook: Path,
+    tmp_path: Path,
+) -> None:
+    settings = Settings(
+        temp_root=tmp_path / "jobs",
+        cleanup_interval_seconds=3600,
+    )
+    with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+        with (
+            reference_workbook_path.open("rb") as first,
+            total_range_mismatch_workbook.open("rb") as second,
+        ):
+            response = client.post(
+                "/api/v1/workbooks",
+                files=[
+                    ("files", ("first.xlsx", first, XLSX_CONTENT_TYPE)),
+                    ("files", ("second.xlsx", second, XLSX_CONTENT_TYPE)),
+                ],
+            )
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["error"]["code"] == "workbook_structure"
+    message = body["error"]["message"]
+    assert 'Workbook 2 of 2 ("second.xlsx")' in message
+    assert 'Sheet "REGULAR \'21"' in message
+    assert "L239" in message
+    assert "=SUM(L4:L5)" in message
+    assert "expected range L4:L238" in message
+    assert "GRAND TOTAL row 239" in message
+    assert "Errors:" in message
+    assert "How to fix:" in message
+    assert "Edit only the range inside SUM(...)" in message
+    assert "\n" in message
+    assert str(tmp_path) not in response.text
+    assert not (tmp_path / "jobs").exists() or not list(
+        (tmp_path / "jobs").iterdir()
+    )
+
+
 def test_too_many_files_are_rejected(tmp_path: Path) -> None:
     settings = Settings(
         temp_root=tmp_path / "jobs",

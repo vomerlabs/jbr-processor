@@ -84,8 +84,9 @@ Additional checks:
 - `sheet_structure` — all nine sheets exist in the original order.
 - `input_structure` — header, record boundary, total, helper, and reference rows
   are correctly positioned.
-- `total_formulas` — total ranges use the output's record boundary, including
-  padded-source totals rewritten from `GRAND TOTAL - 1`.
+- `total_formulas` — column totals use the output's record boundary, including
+  padded-source totals rewritten from `GRAND TOTAL - 1`; grand-total row
+  subtotals such as `=SUM(AE406:AN406)` are accepted as-is.
 - `reference_rows` — reference-row cells point at the new total row; source-
   reported intentional zeros are preserved.
 - `report_references` — no report formula points at an old reference row,

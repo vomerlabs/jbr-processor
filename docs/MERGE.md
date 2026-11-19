@@ -40,18 +40,28 @@ Every source must use one of the supported nine-sheet JBR variants:
 - exactly the expected sheets, in the expected order;
 - the same header rows, date header, and data start row;
 - helper and reference rows at `GRAND TOTAL + 1` and `+2`;
-- totals ending at the last actual record or `GRAND TOTAL - 1`;
+- column totals ending at the last actual record or `GRAND TOTAL - 1`;
+- grand-total row subtotals across other total cells, such as
+  `=SUM(AE406:AN406)`;
 - record formulas limited to same-row relative references;
-- no record data outside the first workbook's supported columns;
 - identical headers in columns referenced by the five report sheets.
 
 The number of padded template rows between the last record and `GRAND TOTAL` may
 differ between sources. Label-only header differences in columns not referenced
 by the reports are allowed; the first workbook's labels are kept and a warning is
-added. Values outside the template columns are reported as warnings; a source is
-rejected only when it contains data outside the first workbook's columns, since
-that data cannot be represented in the base template. Incompatible sources are rejected with a safe error before any combined
-file is produced.
+added. Values outside the template columns are reported as warnings. Values
+outside the first workbook's columns are preserved with a warning instead of
+rejecting the source, so acceptance does not depend on upload order.
+Incompatible sources are rejected with a safe error before any combined file is
+produced.
+
+A **column total** that starts at the wrong row or ends anywhere other than the
+last actual record or `GRAND TOTAL - 1` is rejected before merge. A row subtotal
+that sums across cells on the `GRAND TOTAL` row is part of the supported variant;
+it is accepted and preserved. The error for a genuine column-total mismatch
+names the workbook, sheet, and cell, shows the detected `SUM(...)` range and
+accepted range as an `Errors:` bullet list, and follows with a bulleted
+`How to fix:` section.
 
 ## Appended row formatting
 
@@ -77,10 +87,9 @@ reserving the three summary rows.
 |---|---|
 | Missing, extra, or reordered sheets | 422 `workbook_structure` |
 | Report-referenced header or data-layout mismatch | 422 `workbook_structure` |
-| Total formulas outside the supported boundaries | 422 `workbook_structure` |
+| Column totals outside the supported boundaries | 422 `workbook_structure`, naming the offending cells and expected ranges |
 | Non-translatable record formula | 422 `workbook_structure` |
-| Record data outside supported columns | 422 `workbook_structure` |
-| Source data outside the first workbook's columns | 422 `workbook_structure` |
+| Source data outside the first workbook's columns | Preserved with a warning; merge continues |
 | Combined record limit exceeded | 422 `workbook_structure` |
 | LibreOffice missing, timeout, or recalculation failure | 500 `processing_error` |
 | Combined verification failure | 500 `processing_error` |
@@ -104,6 +113,7 @@ reconciled against the source because no excluded/complement workbook is built.
 
 ## Privacy
 
-Merge errors and logs never include cell values or filesystem paths. They may
-include sanitized filenames, source positions, sheet names, counts, and cell
-addresses where needed.
+Merge errors and logs never include record values or filesystem paths. They may
+include sanitized filenames, source positions, sheet names, counts, cell
+addresses, and the structural `SUM(...)` range of an incompatible total formula
+so the offending cell can be corrected.

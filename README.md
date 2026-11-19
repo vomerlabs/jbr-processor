@@ -238,6 +238,7 @@ must never be committed.
 | Port conflict | Change the backend port and `PUBLIC_API_BASE_URL`, then restart both. |
 | Upload rejected | Use `.xlsx` (not `.xlsm`) and stay under the per-file and total size limits. |
 | Multi-upload rejected | Use at most 12 files, 25 MB each, and 100 MB total by default. |
+| Column total mismatch | Edit only the `SUM` range in the listed `GRAND TOTAL` cells; end at the last record or the row above `GRAND TOTAL`, keeping any rounding adjustment. |
 | Job expired | Upload again; default retention is 4 hours. |
 | Temporary files | Stored under `JBR_TEMP_ROOT` (`/tmp/jbr-processor` by default). |
 
@@ -309,13 +310,17 @@ means the output was produced but at least one critical check failed.
   padded nine-sheet variant.
 - Padded totals ending at `GRAND TOTAL - 1` are accepted and rewritten to the
   filtered last record.
+- Grand-total row subtotals such as `=SUM(AE406:AN406)` are accepted and
+  preserved.
+- An unsupported column-total range is rejected with the workbook, sheet, cell,
+  detected `SUM` range, expected range, and the correction to make.
 - The number of padded rows may differ between sources.
 - Report-referenced headers must match. Label-only differences in non-report
   columns are allowed and reported as a warning.
 - Records are appended. There is no deduplication.
-- Values outside the template columns are reported as warnings. A source
-  workbook is still rejected if it has data outside the first workbook's
-  columns, because that data would otherwise be lost.
+- Values outside the template columns are reported as warnings. Values outside
+  the first workbook's columns are kept as-is with a warning, so merge order
+  does not change acceptance.
 - The combined source is recalculated before inspection, so multi-file upload
   requires LibreOffice.
 - ICD-10 codes are re-extracted from column C of the combined records after

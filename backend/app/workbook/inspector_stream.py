@@ -31,6 +31,7 @@ from app.schemas.workbook import (
     InputSheetSummary,
     ReferenceRowSummary,
     SheetCheck,
+    TotalRangeMismatch,
     WorkbookInspection,
 )
 from app.workbook.date_parser import InvalidDateError, parse_date_detailed
@@ -63,10 +64,12 @@ from app.workbook.schema import (
     SHEET_ROLES,
     normalize_label,
 )
-
-SUM_RANGE_RE = re.compile(
-    r"=SUM\(\s*([A-Za-z]+)(\d+)\s*:\s*([A-Za-z]+)(\d+)\s*\)", re.IGNORECASE
+from app.workbook.total_ranges import (
+    describe_total_range_mismatches,
+    find_total_range_mismatches,
+    total_range_fix_lines,
 )
+
 EXTERNAL_LINK_PART_RE = re.compile(r"^xl/externalLinks/externalLink\d+\.xml$")
 
 _DATE_HEADER_NORM = normalize_label(DATE_HEADER)
@@ -97,6 +100,9 @@ class _InputSheetPass:
     unexpected_count: int = 0
     unexpected_coordinates: list[str] = field(default_factory=list)
     total_range_mismatches: int = 0
+    total_range_mismatch_details: list[TotalRangeMismatch] = field(
+        default_factory=list
+    )
     reference_row: int | None = None
     reference_cells: dict[int, object] = field(default_factory=dict)
     reference_has_formula: bool = False
@@ -126,30 +132,6 @@ def _row_has_record(values: dict[int, object]) -> bool:
         None,
         "",
     )
-
-
-def _count_total_range_mismatches(
-    total_cells: dict[int, object],
-    total_row: int,
-    expected_start: int,
-    expected_end: int,
-) -> int:
-    mismatches = 0
-    for _column, value in total_cells.items():
-        if not (isinstance(value, str) and value.startswith("=")):
-            continue
-        match = SUM_RANGE_RE.search(value)
-        if not match:
-            continue
-        start_col, start_row, end_col, end_row = match.groups()
-        accepted_end_rows = {expected_end, total_row - 1}
-        if (
-            start_col.upper() != end_col.upper()
-            or int(start_row) != expected_start
-            or int(end_row) not in accepted_end_rows
-        ):
-            mismatches += 1
-    return mismatches
 
 
 def _scan_formula_cells(
@@ -261,11 +243,14 @@ def _stream_input_sheet(worksheet, sheet_name: str, scan: FormulaScan) -> _Input
             state.grand_total_row = grand_total
             state.total_cells = dict(values)
             state.reference_row = grand_total + 2
-            state.total_range_mismatches = _count_total_range_mismatches(
-                state.total_cells,
-                grand_total,
-                state.data_start_row,
-                state.last_record_row or state.data_start_row - 1,
+            state.total_range_mismatch_details = find_total_range_mismatches(
+                state.total_cells.items(),
+                total_row=grand_total,
+                expected_start=state.data_start_row,
+                expected_end=state.last_record_row or state.data_start_row - 1,
+            )
+            state.total_range_mismatches = len(
+                state.total_range_mismatch_details
             )
             if state.reference_row > max_row:
                 raise WorkbookStructureError(
@@ -625,10 +610,22 @@ def inspect_workbook_stream(
             warnings.append(
                 f"Sheet '{sheet_name}' has no formulas in its report-reference row."
             )
-        if state.total_range_mismatches:
+        if state.total_range_mismatch_details:
             warnings.append(
-                f"Sheet '{sheet_name}' has {state.total_range_mismatches} total "
-                "formulas that do not match the detected data range."
+                "\n\n".join(
+                    [
+                        "\n".join(
+                            describe_total_range_mismatches(
+                                sheet_name,
+                                state.total_range_mismatch_details,
+                                data_start_row=state.data_start_row or 0,
+                                data_end_row=state.last_record_row or 0,
+                                grand_total_row=state.grand_total_row or 0,
+                            )
+                        ),
+                        "\n".join(total_range_fix_lines()),
+                    ]
+                )
             )
 
         dependencies = scan.report_input_dependencies.get(sheet_name, set())
@@ -644,9 +641,10 @@ def inspect_workbook_stream(
             )
 
         if state.unexpected_count:
+            noun = "value" if state.unexpected_count == 1 else "values"
             warnings.append(
-                f"Sheet '{sheet_name}' has {state.unexpected_count} values outside "
-                "the template columns: "
+                f"Sheet '{sheet_name}' has {state.unexpected_count} {noun} "
+                "outside the template columns: "
                 + ", ".join(state.unexpected_coordinates)
             )
         if reference_summary.static_other_cells:
@@ -676,6 +674,7 @@ def inspect_workbook_stream(
                 undated=state.undated,
                 invalid_dates=state.invalid_dates,
                 total_range_mismatches=state.total_range_mismatches,
+                total_range_mismatch_details=state.total_range_mismatch_details,
                 unexpected_column_values=state.unexpected_count,
                 icd10_available=icd_stats.available,
                 icd10_header_row=icd_stats.header_row,

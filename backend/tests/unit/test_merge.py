@@ -12,6 +12,7 @@ from app.core.errors import WorkbookStructureError
 from app.schemas.workbook import (
     FormulaInventorySummary,
     InputSheetSummary,
+    TotalRangeMismatch,
     WorkbookInspection,
 )
 from app.workbook.merge import (
@@ -28,6 +29,8 @@ def _inspection(
     *,
     data_start_row: int = 4,
     total_range_mismatches: int = 0,
+    total_range_mismatch_details: list[TotalRangeMismatch] | None = None,
+    mismatch_sheets: set[str] | None = None,
     unexpected_column_values: int = 0,
     padding_rows: int = 0,
     actual_sheets: list[str] | None = None,
@@ -35,26 +38,37 @@ def _inspection(
 ) -> WorkbookInspection:
     data_end_row = 10
     grand_total_row = data_end_row + 1 + padding_rows
-    summaries = [
-        InputSheetSummary(
-            name=name,
-            header_row=2,
-            data_start_row=data_start_row,
-            data_end_row=data_end_row,
-            grand_total_row=grand_total_row,
-            helper_row=grand_total_row + 1,
-            reference_row=grand_total_row + 2,
-            records=7,
-            unique_dates=1,
-            earliest_date=date(2026, 9, 1),
-            latest_date=date(2026, 9, 1),
-            undated=0,
-            invalid_dates=0,
-            total_range_mismatches=total_range_mismatches,
-            unexpected_column_values=unexpected_column_values,
+    summaries = []
+    for name in INPUT_SHEETS:
+        sheet_mismatches = (
+            total_range_mismatches
+            if mismatch_sheets is None or name in mismatch_sheets
+            else 0
         )
-        for name in INPUT_SHEETS
-    ]
+        summaries.append(
+            InputSheetSummary(
+                name=name,
+                header_row=2,
+                data_start_row=data_start_row,
+                data_end_row=data_end_row,
+                grand_total_row=grand_total_row,
+                helper_row=grand_total_row + 1,
+                reference_row=grand_total_row + 2,
+                records=7,
+                unique_dates=1,
+                earliest_date=date(2026, 9, 1),
+                latest_date=date(2026, 9, 1),
+                undated=0,
+                invalid_dates=0,
+                total_range_mismatches=sheet_mismatches,
+                total_range_mismatch_details=list(
+                    total_range_mismatch_details or []
+                )
+                if sheet_mismatches
+                else [],
+                unexpected_column_values=unexpected_column_values,
+            )
+        )
     return WorkbookInspection(
         sheet_order_ok=sheet_order_ok,
         expected_sheets=list(EXPECTED_SHEETS),
@@ -117,14 +131,68 @@ def test_different_data_start_is_rejected() -> None:
         )
 
 
+def _mismatch(
+    cell: str = "L11",
+    formula: str = "=SUM(L4:L5)",
+    expected: str = "L4:L10",
+    reason: str = "ends at row 5 instead of row 10",
+) -> TotalRangeMismatch:
+    return TotalRangeMismatch(
+        cell=cell,
+        formula=formula,
+        expected=expected,
+        reason=reason,
+    )
+
+
 def test_total_range_mismatch_is_rejected() -> None:
-    with pytest.raises(WorkbookStructureError):
+    inspection = _inspection(
+        total_range_mismatches=1,
+        total_range_mismatch_details=[_mismatch()],
+        mismatch_sheets={"REGULAR '21"},
+    )
+    with pytest.raises(WorkbookStructureError) as excinfo:
+        _validate_sources([_source(1, _inspection()), _source(2, inspection)])
+
+    message = str(excinfo.value)
+    assert 'Workbook 2 of 2 ("source-2.xlsx")' in message
+    assert 'Sheet "REGULAR \'21"' in message
+    assert "L11" in message
+    assert "=SUM(L4:L5)" in message
+    assert "expected range L4:L10" in message
+    assert "GRAND TOTAL row 11" in message
+    assert "Errors:" in message
+    assert "How to fix:" in message
+    assert "Edit only the range inside SUM(...)" in message
+
+
+def test_count_only_total_mismatch_is_still_rejected() -> None:
+    with pytest.raises(WorkbookStructureError) as excinfo:
         _validate_sources(
             [
                 _source(1, _inspection()),
                 _source(2, _inspection(total_range_mismatches=1)),
             ]
         )
+
+    message = str(excinfo.value)
+    assert "has 1 total formula that does not match" in message
+    assert "How to fix:" in message
+    assert "Edit only the range inside SUM(...)" in message
+
+
+def test_total_range_mismatch_lists_all_sheets() -> None:
+    inspection = _inspection(
+        total_range_mismatches=1,
+        total_range_mismatch_details=[_mismatch()],
+        mismatch_sheets={"REGULAR '21", "POS '21"},
+    )
+    with pytest.raises(WorkbookStructureError) as excinfo:
+        _validate_sources([_source(1, _inspection()), _source(2, inspection)])
+
+    message = str(excinfo.value)
+    assert 'Sheet "REGULAR \'21"' in message
+    assert 'Sheet "POS \'21"' in message
 
 
 def test_different_padding_counts_pass() -> None:
@@ -230,6 +298,28 @@ def test_non_report_header_difference_is_allowed_with_warning() -> None:
 
     assert len(warnings) == 1
     assert "columns L" in warnings[0]
+
+
+def test_source_values_outside_base_columns_are_preserved_with_warning() -> None:
+    base = _header_workbook("ROYMED")
+    source = _header_workbook("ROYMED")
+    source["REGULAR '21"]["M2"] = "extra header"
+    source["REGULAR '21"]["M4"] = "extra data"
+    summary = _inspection().input_sheets[0]
+
+    warnings = _validate_headers_and_columns(
+        base["REGULAR '21"],
+        source["REGULAR '21"],
+        summary,
+        summary,
+        _source(2, _inspection()),
+        set(),
+    )
+
+    assert len(warnings) == 1
+    assert "outside the first workbook's columns" in warnings[0]
+    assert "M2" in warnings[0]
+    assert "M4" in warnings[0]
 
 
 def test_report_referenced_header_difference_is_rejected() -> None:

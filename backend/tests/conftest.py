@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import openpyxl
 import pytest
 from fastapi.testclient import TestClient
 
@@ -28,6 +29,38 @@ def reference_workbook_path() -> Path:
 @pytest.fixture(scope="session")
 def reference_inspection(reference_workbook_path: Path):
     return inspect_workbook(reference_workbook_path)
+
+
+@pytest.fixture
+def total_range_mismatch_workbook(
+    reference_workbook_path: Path, tmp_path: Path
+) -> Path:
+    """A reference copy whose compact REGULAR total ends too early."""
+
+    path = tmp_path / "total-range-mismatch.xlsx"
+    workbook = openpyxl.load_workbook(reference_workbook_path)
+    try:
+        workbook["REGULAR '21"]["L239"] = "=SUM(L4:L5)"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    return path
+
+
+@pytest.fixture
+def grand_total_row_subtotal_workbook(
+    reference_workbook_path: Path, tmp_path: Path
+) -> Path:
+    """A reference copy with a valid row subtotal on the grand-total row."""
+
+    path = tmp_path / "grand-total-row-subtotal.xlsx"
+    workbook = openpyxl.load_workbook(reference_workbook_path)
+    try:
+        workbook["REGULAR '21"]["AO239"] = "=SUM(AE239:AN239)"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    return path
 
 
 @pytest.fixture

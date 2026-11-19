@@ -104,6 +104,19 @@ The app accepts totals ending at either the last actual record or
 `GRAND TOTAL - 1`, and rewrites them to the filtered last record. Helper and
 reference rows remain `GRAND TOTAL + 1` and `+2`.
 
+Some totals are **row subtotals** across other grand-total cells, for example
+`=SUM(AE406:AN406)` or `=SUM(L432:AC432)`. These are part of the supported
+monthly variant: they are preserved and rebased to the new total row, not
+treated as column totals.
+
+A **column total** is valid only when it starts at the first data row, covers a
+single column, and ends at one of those two rows. Each invalid column total is
+reported in `InputSheetSummary.total_range_mismatch_details` with its cell
+address, detected `SUM(...)` range, expected range, and reason. The inspection
+warning repeats those details so the workbook can be corrected before processing
+or merge; only the structural `SUM(...)` expression is shown, never record
+values.
+
 The report-reference row is a snapshot. The compact variant mixes live formulas,
 static values copied from the total row, and intentional zeros. The padded
 variant uses formulas for the reference row. See `FORMULA_DEPENDENCY_MAP.md`.

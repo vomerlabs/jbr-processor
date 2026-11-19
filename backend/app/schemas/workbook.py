@@ -25,6 +25,13 @@ class Icd10CodeCount(BaseModel):
     records: int
 
 
+class TotalRangeMismatch(BaseModel):
+    cell: str
+    formula: str
+    expected: str
+    reason: str
+
+
 class InputSheetSummary(BaseModel):
     name: str
     header_row: int
@@ -40,6 +47,9 @@ class InputSheetSummary(BaseModel):
     undated: int = 0
     invalid_dates: int = 0
     total_range_mismatches: int = 0
+    total_range_mismatch_details: list[TotalRangeMismatch] = Field(
+        default_factory=list
+    )
     unexpected_column_values: int = 0
     icd10_available: bool = False
     icd10_header_row: int | None = None

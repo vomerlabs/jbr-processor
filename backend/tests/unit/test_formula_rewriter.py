@@ -6,6 +6,7 @@ from openpyxl import Workbook
 
 from app.workbook.formula_rewriter import (
     find_external_formulas,
+    find_stale_report_references,
     repair_report_formulas,
 )
 from app.workbook.schema import REPORT_SHEETS
@@ -101,3 +102,41 @@ def test_padded_layout_leaves_internal_nbb_cells_untouched() -> None:
     assert workbook["NBB SUM"]["D17"].value == "='POS ''21'!GC100"
     assert workbook["CONSO SUM"]["C80"].value == "='NBB SUM'!C93"
     assert find_external_formulas(workbook) == []
+
+
+def test_repair_accepts_new_reference_row_equal_to_old_total_row() -> None:
+    workbook = _workbook()
+    workbook["SC SUM"]["C10"] = "='NHTS''21'!L434"
+
+    rewrites, replacements = repair_report_formulas(
+        workbook,
+        {
+            "REGULAR '21": {241: 239},
+            "POS '21": {632: 630},
+            "NHTS'21": {434: 432, 432: 430},
+            "LIFETIME '21": {183: 181},
+        },
+        {
+            "REGULAR '21": 239,
+            "POS '21": 630,
+            "NHTS'21": 432,
+            "LIFETIME '21": 181,
+        },
+    )
+
+    assert rewrites == 4
+    assert replacements == 4
+    assert workbook["SC SUM"]["C10"].value == "='NHTS''21'!L432"
+
+
+def test_stale_report_references_ignore_valid_new_targets() -> None:
+    workbook = _workbook()
+    row_map = {"NHTS'21": {434: 432, 432: 430}}
+
+    workbook["SC SUM"]["C10"] = "='NHTS''21'!L432"
+    assert find_stale_report_references(workbook, row_map) == []
+
+    workbook["SC SUM"]["C10"] = "='NHTS''21'!L434"
+    assert find_stale_report_references(workbook, row_map) == [
+        ("SC SUM", "C10", "='NHTS''21'!L434")
+    ]

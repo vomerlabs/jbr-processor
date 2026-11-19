@@ -22,6 +22,13 @@ export interface SheetCheck {
   position: number | null;
 }
 
+export interface TotalRangeMismatch {
+  cell: string;
+  formula: string;
+  expected: string;
+  reason: string;
+}
+
 export interface InputSheetSummary {
   name: string;
   header_row: number;
@@ -37,6 +44,7 @@ export interface InputSheetSummary {
   undated: number;
   invalid_dates: number;
   total_range_mismatches: number;
+  total_range_mismatch_details: TotalRangeMismatch[];
   icd10_available: boolean;
   icd10_header_row: number | null;
   icd10_coded: number;

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from openpyxl import Workbook
 
 from app.workbook.inspector import (
-    _count_total_range_mismatches,
     _count_unexpected_column_values,
     _template_last_column,
 )
@@ -27,33 +26,6 @@ class _CountingWorksheet:
 
     def cell(self, row: int, column: int) -> SimpleNamespace:
         return SimpleNamespace(value=None, coordinate=f"R{row}C{column}")
-
-
-def test_total_range_accepts_padded_template_end() -> None:
-    workbook = Workbook()
-    worksheet = workbook.active
-    worksheet["L7"] = "=SUM(L4:L6)"
-
-    assert _count_total_range_mismatches(worksheet, 7, 4, 4) == 0
-
-
-def test_total_range_accepts_last_record_or_grand_total_minus_one() -> None:
-    workbook = Workbook()
-    worksheet = workbook.active
-    worksheet["L7"] = "=SUM(L4:L4)"
-    worksheet["M7"] = "=SUM(M4:M6)"
-
-    assert _count_total_range_mismatches(worksheet, 7, 4, 4) == 0
-
-
-def test_total_range_rejects_bad_start_columns_and_rows() -> None:
-    workbook = Workbook()
-    worksheet = workbook.active
-    worksheet["L7"] = "=SUM(L5:L6)"
-    worksheet["M7"] = "=SUM(L4:M6)"
-    worksheet["N7"] = "=SUM(N4:N7)"
-
-    assert _count_total_range_mismatches(worksheet, 7, 4, 4) == 3
 
 
 def test_unexpected_column_value_is_detected() -> None:

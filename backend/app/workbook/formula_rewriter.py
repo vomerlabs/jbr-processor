@@ -86,8 +86,17 @@ def find_stale_report_references(
     workbook: Workbook,
     old_to_new_rows: dict[str, dict[int, int]],
 ) -> list[tuple[str, str, str]]:
-    """Return report formulas that still point at an old reference row."""
+    """Return report formulas that still point at an old reference row.
 
+    A rewritten reference can land on a row that was also an old mapping key.
+    For example, the new reference row may equal the old grand-total row. Such a
+    row is a valid new target, not a stale reference, so it must not be flagged.
+    """
+
+    new_rows_by_sheet = {
+        sheet_name: set(row_map.values())
+        for sheet_name, row_map in old_to_new_rows.items()
+    }
     stale: list[tuple[str, str, str]] = []
     for sheet_name in REPORT_SHEETS:
         worksheet = workbook[sheet_name]
@@ -103,7 +112,11 @@ def find_stale_report_references(
                         continue
                     old_row = int(match.group("row"))
                     new_row = row_map.get(old_row)
-                    if new_row is not None and new_row != old_row:
+                    if (
+                        new_row is not None
+                        and new_row != old_row
+                        and old_row not in new_rows_by_sheet[target_sheet]
+                    ):
                         stale.append((sheet_name, cell.coordinate, value))
     return stale
 

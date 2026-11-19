@@ -633,6 +633,8 @@ tr.total-row td {
   border: 1px solid var(--border);
   background: var(--surface-muted);
   font-size: 0.92rem;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .alert + .alert {

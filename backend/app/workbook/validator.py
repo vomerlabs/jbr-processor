@@ -43,6 +43,7 @@ from app.workbook.schema import (
 from app.workbook.sources import SourceWorkbook
 from app.workbook.split_plan import SplitPlan, row_has_record
 from app.workbook.splitter import OutputBuildResult, SheetBuildResult
+from app.workbook.total_ranges import is_grand_total_row_subtotal
 
 SUM_RANGE_RE = re.compile(
     r"=SUM\(\s*([A-Za-z]+)(\d+)\s*:\s*([A-Za-z]+)(\d+)\s*\)", re.IGNORECASE
@@ -225,6 +226,7 @@ def _total_formulas(
 ) -> ValidationCheck:
     problems: list[str] = []
     checked = 0
+    row_subtotals = 0
 
     for build in build_sheets:
         worksheet = workbook[build.sheet]
@@ -240,14 +242,32 @@ def _total_formulas(
             if not match:
                 continue
             start_col, start_row, end_col, end_row = match.groups()
+            start_row_number = int(start_row)
+            end_row_number = int(end_row)
+            if is_grand_total_row_subtotal(
+                start_col,
+                start_row_number,
+                end_col,
+                end_row_number,
+                build.grand_total_row,
+            ):
+                row_subtotals += 1
+                continue
             checked += 1
             if (
                 start_col.upper() != end_col.upper()
-                or int(start_row) != 4
-                or int(end_row) != build.data_end_row
+                or start_row_number != build.data_start_row
+                or end_row_number != build.data_end_row
             ):
                 problems.append(f"{build.sheet}: total formula range mismatch")
                 break
+
+    details: dict[str, object] = {
+        "checked": checked,
+        "row_subtotals": row_subtotals,
+    }
+    if problems:
+        details["problems"] = problems[:10]
 
     return _check(
         "total_formulas",
@@ -255,9 +275,7 @@ def _total_formulas(
         "The filtered workbook total formulas use the new record boundary."
         if not problems
         else "The filtered workbook total formulas are invalid.",
-        details={"checked": checked, "problems": problems[:10]}
-        if problems
-        else {"checked": checked},
+        details=details,
     )
 
 

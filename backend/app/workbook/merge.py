@@ -48,6 +48,10 @@ from app.workbook.schema import (
 from app.workbook.sources import SourceWorkbook
 from app.workbook.split_plan import row_has_record
 from app.workbook.splitter import rebuild_sheet_from_snapshots
+from app.workbook.total_ranges import (
+    describe_total_range_mismatches,
+    total_range_fix_lines,
+)
 
 MAX_DATA_ROWS = 1_048_570
 ERROR_PREFIXES = ("#",)
@@ -74,6 +78,41 @@ def _summary_for(
     )
 
 
+def _total_range_message(
+    source: SourceWorkbook,
+    total_sources: int,
+    summaries: list[tuple[str, InputSheetSummary]],
+) -> str:
+    sections = [
+        f"Workbook {source.position} of {total_sources} "
+        f'("{source.filename}") cannot be merged because these total formulas '
+        "do not match their data."
+    ]
+    for sheet_name, summary in summaries:
+        if summary.total_range_mismatch_details:
+            sections.append(
+                "\n".join(
+                    describe_total_range_mismatches(
+                        sheet_name,
+                        summary.total_range_mismatch_details,
+                        data_start_row=summary.data_start_row,
+                        data_end_row=summary.data_end_row,
+                        grand_total_row=summary.grand_total_row,
+                    )
+                )
+            )
+        else:
+            count = summary.total_range_mismatches
+            noun = "formula" if count == 1 else "formulas"
+            verb = "does" if count == 1 else "do"
+            sections.append(
+                f'Sheet "{sheet_name}" has {count} total {noun} that {verb} '
+                "not match its data (re-inspect the workbook to list the cells)."
+            )
+    sections.append("\n".join(total_range_fix_lines()))
+    return "\n\n".join(sections)
+
+
 def _validate_sources(sources: list[SourceWorkbook]) -> None:
     if len(sources) < 2:
         raise ValueError("Merging requires at least two source workbooks.")
@@ -98,13 +137,22 @@ def _validate_sources(sources: list[SourceWorkbook]) -> None:
                 f"Workbook {source.position} has unexpected worksheets and cannot be merged."
             )
 
+        summaries = {
+            sheet_name: _summary_for(inspection, sheet_name)
+            for sheet_name in INPUT_SHEETS
+        }
+        mismatched = [
+            (sheet_name, summary)
+            for sheet_name, summary in summaries.items()
+            if summary.total_range_mismatches
+        ]
+        if mismatched:
+            raise WorkbookStructureError(
+                _total_range_message(source, len(sources), mismatched)
+            )
+
         for sheet_name in INPUT_SHEETS:
-            summary = _summary_for(inspection, sheet_name)
-            if summary.total_range_mismatches:
-                raise WorkbookStructureError(
-                    f"Workbook {source.position} has total formulas that do not match "
-                    f"sheet '{sheet_name}'."
-                )
+            summary = summaries[sheet_name]
             base_summary = base_summaries[sheet_name]
             if (
                 summary.header_row != base_summary.header_row
@@ -132,6 +180,49 @@ def _normalized_header_value(value: object) -> object:
     return value
 
 
+def _values_outside_base_columns(
+    base_worksheet: Worksheet,
+    source_worksheet: Worksheet,
+    rows: list[int],
+) -> list[str]:
+    """Coordinates of source values beyond the base workbook's columns."""
+
+    base_last_column = base_worksheet.max_column
+    source_last_column = source_worksheet.max_column
+    if source_last_column <= base_last_column:
+        return []
+
+    coordinates: list[str] = []
+    for row in rows:
+        for column in range(base_last_column + 1, source_last_column + 1):
+            value = source_worksheet.cell(row=row, column=column).value
+            if value not in (None, ""):
+                coordinates.append(f"{get_column_letter(column)}{row}")
+    return coordinates
+
+
+def _outside_columns_warning(
+    source: SourceWorkbook,
+    sheet_name: str,
+    coordinates: list[str],
+) -> str:
+    shown = ", ".join(coordinates[:10])
+    remaining = len(coordinates) - 10
+    if remaining > 0:
+        shown += f" and {remaining} more"
+    noun = "value" if len(coordinates) == 1 else "values"
+    ending = (
+        "it is kept as-is and is not used by the template."
+        if len(coordinates) == 1
+        else "they are kept as-is and are not used by the template."
+    )
+    return (
+        f'Workbook {source.position} ("{source.filename}") has '
+        f"{len(coordinates)} {noun} outside the first workbook's columns on "
+        f'sheet "{sheet_name}": {shown}; {ending}'
+    )
+
+
 def _validate_headers_and_columns(
     base_worksheet: Worksheet,
     source_worksheet: Worksheet,
@@ -140,20 +231,18 @@ def _validate_headers_and_columns(
     source: SourceWorkbook,
     report_columns: set[str],
 ) -> list[str]:
+    warnings: list[str] = []
     if source_worksheet.max_column > base_worksheet.max_column:
         rows = list(range(1, summary.data_start_row)) + list(
             range(summary.data_start_row, summary.data_end_row + 1)
         )
-        for row in rows:
-            for column in range(
-                base_worksheet.max_column + 1, source_worksheet.max_column + 1
-            ):
-                value = source_worksheet.cell(row=row, column=column).value
-                if value not in (None, ""):
-                    raise WorkbookStructureError(
-                        f"Workbook {source.position} has data outside the supported "
-                        f"columns on sheet '{summary.name}'."
-                    )
+        extra = _values_outside_base_columns(
+            base_worksheet, source_worksheet, rows
+        )
+        if extra:
+            warnings.append(
+                _outside_columns_warning(source, summary.name, extra)
+            )
 
     allowed_differences: set[str] = set()
     for row in range(1, summary.data_start_row):
@@ -181,13 +270,13 @@ def _validate_headers_and_columns(
         )
 
     if allowed_differences:
-        return [
+        warnings.append(
             f"Workbook {source.position} has header label differences on sheet "
             f"'{summary.name}' in columns "
             f"{', '.join(sorted(allowed_differences))}; the first workbook's "
             "labels are kept."
-        ]
-    return []
+        )
+    return warnings
 
 
 def _assert_translatable_formulas(

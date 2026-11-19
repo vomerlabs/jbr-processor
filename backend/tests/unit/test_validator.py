@@ -24,6 +24,7 @@ from app.workbook.validator import (
     _included_totals,
     _partition,
     _reference_rows,
+    _total_formulas,
 )
 
 
@@ -369,3 +370,48 @@ def test_reference_rows_checks_source_intentional_zeros() -> None:
     worksheet["FY5"] = 1
     check = _reference_check(workbook, ["FY5"])
     assert check.status == ValidationCheckStatus.FAIL
+
+
+def _total_build() -> SheetBuildResult:
+    return SheetBuildResult(
+        sheet="REGULAR '21",
+        selected_rows=[4, 5],
+        data_start_row=4,
+        data_end_row=5,
+        grand_total_row=6,
+        helper_row=7,
+        reference_row=8,
+        cleared_cells=0,
+        dynamic_reference_cells=0,
+        intentional_zero_cells=0,
+        preserved_static_cells=0,
+    )
+
+
+def test_total_formulas_accepts_grand_total_row_subtotal() -> None:
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "REGULAR '21"
+    worksheet["L6"] = "=SUM(L4:L5)"
+    worksheet["AO6"] = "=SUM(AE6:AN6)"
+
+    check = _total_formulas(workbook, [_total_build()])
+
+    assert check.status == ValidationCheckStatus.PASS
+    assert check.details["checked"] == 1
+    assert check.details["row_subtotals"] == 1
+
+
+def test_total_formulas_rejects_vertical_boundary_mismatch() -> None:
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.title = "REGULAR '21"
+    worksheet["L6"] = "=SUM(L4:L4)"
+    worksheet["AO6"] = "=SUM(AE6:AN6)"
+
+    check = _total_formulas(workbook, [_total_build()])
+
+    assert check.status == ValidationCheckStatus.FAIL
+    assert check.details["problems"] == [
+        "REGULAR '21: total formula range mismatch"
+    ]

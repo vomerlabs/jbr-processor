@@ -32,6 +32,56 @@ def test_streaming_inspector_matches_full_inspector(
     )
 
 
+def test_total_range_mismatch_details_match_between_inspectors(
+    total_range_mismatch_workbook: Path,
+) -> None:
+    full = inspect_workbook(total_range_mismatch_workbook)
+    streamed, _index = inspect_workbook_stream(total_range_mismatch_workbook)
+
+    assert streamed.model_dump() == full.model_dump()
+
+    summary = next(
+        item for item in full.input_sheets if item.name == "REGULAR '21"
+    )
+    assert summary.total_range_mismatches == 1
+    assert len(summary.total_range_mismatch_details) == 1
+    detail = summary.total_range_mismatch_details[0]
+    assert detail.cell == "L239"
+    assert detail.formula == "=SUM(L4:L5)"
+    assert detail.expected == "L4:L238"
+    assert "ends at row 5 instead of row 238" in detail.reason
+
+    warning = next(
+        item for item in full.warnings if "total formula" in item
+    )
+    assert 'Sheet "REGULAR \'21"' in warning
+    assert "L239" in warning
+    assert "=SUM(L4:L5)" in warning
+    assert "expected range L4:L238" in warning
+    assert "Errors:" in warning
+    assert "How to fix:" in warning
+    assert "Edit only the range inside SUM(...)" in warning
+    assert "+0.01/-0.01" in warning
+
+
+def test_grand_total_row_subtotal_is_accepted(
+    grand_total_row_subtotal_workbook: Path,
+) -> None:
+    full = inspect_workbook(grand_total_row_subtotal_workbook)
+    streamed, _index = inspect_workbook_stream(
+        grand_total_row_subtotal_workbook
+    )
+
+    assert streamed.model_dump() == full.model_dump()
+
+    summary = next(
+        item for item in full.input_sheets if item.name == "REGULAR '21"
+    )
+    assert summary.total_range_mismatches == 0
+    assert summary.total_range_mismatch_details == []
+    assert not any("total formula" in item for item in full.warnings)
+
+
 def test_index_plan_matches_workbook_plan(
     reference_workbook_path: Path,
     reference_inspection,

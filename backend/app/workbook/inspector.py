@@ -39,10 +39,12 @@ from app.workbook.schema import (
     SHEET_ROLES,
     normalize_label,
 )
-
-SUM_RANGE_RE = re.compile(
-    r"=SUM\(\s*([A-Za-z]+)(\d+)\s*:\s*([A-Za-z]+)(\d+)\s*\)", re.IGNORECASE
+from app.workbook.total_ranges import (
+    describe_total_range_mismatches,
+    find_total_range_mismatches,
+    total_range_fix_lines,
 )
+
 EXTERNAL_LINK_PART_RE = re.compile(r"^xl/externalLinks/externalLink\d+\.xml$")
 
 
@@ -85,31 +87,6 @@ def _row_has_record(worksheet: Worksheet, row: int) -> bool:
     return worksheet.cell(row=row, column=1).value not in (None, "") or worksheet.cell(
         row=row, column=DATE_COLUMN
     ).value not in (None, "")
-
-
-def _count_total_range_mismatches(
-    worksheet: Worksheet,
-    total_row: int,
-    expected_start: int,
-    expected_end: int,
-) -> int:
-    mismatches = 0
-    for column in range(1, worksheet.max_column + 1):
-        value = worksheet.cell(row=total_row, column=column).value
-        if not (isinstance(value, str) and value.startswith("=")):
-            continue
-        match = SUM_RANGE_RE.search(value)
-        if not match:
-            continue
-        start_col, start_row, end_col, end_row = match.groups()
-        accepted_end_rows = {expected_end, total_row - 1}
-        if (
-            start_col.upper() != end_col.upper()
-            or int(start_row) != expected_start
-            or int(end_row) not in accepted_end_rows
-        ):
-            mismatches += 1
-    return mismatches
 
 
 def _template_last_column(worksheet: Worksheet, data_start_row: int) -> int:
@@ -327,13 +304,35 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                     f"Sheet '{sheet_name}' has no formulas in its report-reference row."
                 )
 
-            total_mismatches = _count_total_range_mismatches(
-                worksheet, grand_total_row, data_start, last_record_row
+            max_column = worksheet.max_column
+            total_details = find_total_range_mismatches(
+                (
+                    (
+                        column,
+                        worksheet.cell(row=grand_total_row, column=column).value,
+                    )
+                    for column in range(1, max_column + 1)
+                ),
+                total_row=grand_total_row,
+                expected_start=data_start,
+                expected_end=last_record_row,
             )
-            if total_mismatches:
+            if total_details:
                 warnings_list.append(
-                    f"Sheet '{sheet_name}' has {total_mismatches} total formulas "
-                    "that do not match the detected data range."
+                    "\n\n".join(
+                        [
+                            "\n".join(
+                                describe_total_range_mismatches(
+                                    sheet_name,
+                                    total_details,
+                                    data_start_row=data_start,
+                                    data_end_row=last_record_row,
+                                    grand_total_row=grand_total_row,
+                                )
+                            ),
+                            "\n".join(total_range_fix_lines()),
+                        ]
+                    )
                 )
 
             dependencies = scan.report_input_dependencies.get(sheet_name, set())
@@ -356,9 +355,10 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                 template_last_column,
             )
             if unexpected_count:
+                noun = "value" if unexpected_count == 1 else "values"
                 warnings_list.append(
-                    f"Sheet '{sheet_name}' has {unexpected_count} values outside the "
-                    "template columns: "
+                    f"Sheet '{sheet_name}' has {unexpected_count} {noun} "
+                    "outside the template columns: "
                     + ", ".join(unexpected_coordinates)
                 )
 
@@ -393,7 +393,8 @@ def inspect_workbook(path: Path) -> WorkbookInspection:
                     latest_date=max(parsed_dates) if parsed_dates else None,
                     undated=undated,
                     invalid_dates=invalid,
-                    total_range_mismatches=total_mismatches,
+                    total_range_mismatches=len(total_details),
+                    total_range_mismatch_details=total_details,
                     unexpected_column_values=unexpected_count,
                     icd10_available=icd_stats.available,
                     icd10_header_row=icd_stats.header_row,

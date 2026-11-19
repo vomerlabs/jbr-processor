@@ -56,7 +56,8 @@ The backend must allow the frontend origin through `JBR_FRONTEND_ORIGIN`.
    filter form stays visible so the user can change the dates or codes and
    process another subset.
 9. Validation failure and processing failure show the safe error and allow the
-   user to re-preview and retry.
+   user to re-preview and retry. Multi-line safe errors, such as total-formula
+   diagnostics, preserve their line breaks in alert boxes.
 10. Expired jobs show a message and a link to upload again.
 
 ## Merged uploads
@@ -66,8 +67,9 @@ The backend must allow the frontend origin through `JBR_FRONTEND_ORIGIN`.
 - Padded workbooks with different padding-row counts can be merged.
 - Label-only header differences in columns not used by the reports are shown as
   job warnings; the first workbook's labels are kept.
-- Extra-column values are shown as warnings; source data outside the first
-  workbook's columns is rejected before merge.
+- Extra-column values are shown as warnings. Values outside the first
+  workbook's columns are kept as-is with a warning; merge order does not change
+  acceptance.
 - Filtered rows are sorted by `DATE TRANSMITTED` ascending; the `NO` column is
   renumbered.
 - The job page shows a source table when more than one workbook was uploaded.
