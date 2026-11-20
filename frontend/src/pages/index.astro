@@ -4,44 +4,85 @@ import UploadPanel from "../components/UploadPanel.astro";
 ---
 
 <BaseLayout title="JBR Workbook Processor">
-  <main class="page">
-    <section class="hero">
-      <h1>Filter JBR workbooks by transmission date and ICD-10 code</h1>
-      <p>
-        Upload one or more monthly JBR workbooks, merge them if needed, inspect
-        their sheets, date coverage, and per-sheet ICD-10 codes, then produce
-        one filtered workbook with all nine worksheets, rebuilt totals, and
-        recalculated reports.
-      </p>
+  <main class="page" id="main">
+    <section class="landing-hero">
+      <div class="landing-copy">
+        <h1>Split a JBR workbook by date and ICD-10 code.</h1>
+        <p class="lede">
+          Upload the monthly workbook, or up to six to merge. Review the dates
+          and codes the inspector finds, set an inclusive range, then build one
+          filtered workbook with all nine sheets and recalculated reports.
+        </p>
+
+      </div>
+
+      <ul class="landing-points">
+        <li class="landing-point">
+          <span>
+            <strong>All nine sheets, unchanged.</strong> The four input sheets
+            and five report sheets keep their names, order, layout, and print
+            settings.
+          </span>
+        </li>
+        <li class="landing-point">
+          <span>
+            <strong>Recalculated reports.</strong> Totals and report references
+            are rebuilt, then checked for formula errors and count mismatches.
+          </span>
+        </li>
+        <li class="landing-point">
+          <span>
+            <strong>One filtered workbook.</strong> Rows outside the date range,
+            outside a sheet's code filter, or without a usable date are counted
+            and left out.
+          </span>
+        </li>
+      </ul>
+
+      <UploadPanel />
     </section>
 
-    <UploadPanel />
-
-    <section class="card">
-      <h2>What the processor does</h2>
-      <div class="grid three" style="margin-top:14px">
-        <div class="stat">
-          <div class="label">1. Inspect</div>
-          <div class="value" style="font-size:0.98rem;font-weight:600">
-            Validates the nine-sheet template, dates, totals, report
-            dependencies, and ICD-10 codes without changing the uploads.
+    <section class="band" aria-labelledby="before-upload">
+      <div class="band-head">
+        <h2 id="before-upload">Before you upload</h2>
+        <p>Four things worth knowing about the template and the output.</p>
+      </div>
+      <div class="band-body">
+        <dl class="notes">
+          <div class="note">
+            <dt>The template is fixed</dt>
+            <dd>
+              The inspector expects the nine JBR sheets. A missing sheet, or a
+              missing <span class="mono">DATE TRANSMITTED</span> or{" "}
+              <span class="mono">GRAND TOTAL</span> row, stops the job. Other
+              deviations are reported as warnings.
+            </dd>
           </div>
-        </div>
-        <div class="stat">
-          <div class="label">2. Split</div>
-          <div class="value" style="font-size:0.98rem;font-weight:600">
-            Keeps every dated record inside the selected range and each sheet's
-            own ICD-10 selection, omits rows without a usable date, and rebuilds
-            the input summary rows.
+          <div class="note">
+            <dt>The date and code columns</dt>
+            <dd>
+              <span class="mono">DATE TRANSMITTED</span> is read from column B.{" "}
+              <span class="mono">ICD-10 CODE</span> is read from column C. Both
+              are read, never changed.
+            </dd>
           </div>
-        </div>
-        <div class="stat">
-          <div class="label">3. Recalculate and validate</div>
-          <div class="value" style="font-size:0.98rem;font-weight:600">
-            Repairs report references, recalculates with LibreOffice, and blocks
-            the download if critical checks fail.
+          <div class="note">
+            <dt>Undated rows are left out</dt>
+            <dd>
+              A record with a blank or unreadable date cannot be placed in a
+              range. It is counted in the inspection and omitted from the
+              output.
+            </dd>
           </div>
-        </div>
+          <div class="note">
+            <dt>One upload, several builds</dt>
+            <dd>
+              After a build, change the dates or per-sheet codes and build again
+              from the same upload. There is no need to upload the workbook a
+              second time.
+            </dd>
+          </div>
+        </dl>
       </div>
     </section>
   </main>

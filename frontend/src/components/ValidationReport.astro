@@ -2,8 +2,14 @@
 // Validation report.
 ---
 
-<section class="card hidden" id="validation-card">
-  <h2>Validation</h2>
+<section class="panel hidden" id="validation-card">
+  <div class="panel-head">
+    <h2>Validation</h2>
+  </div>
   <div id="validation-banner"></div>
-  <div class="check-list" id="validation-checks" style="margin-top:14px"></div>
+
+  <details class="check-fold" id="validation-checks-fold">
+    <summary id="validation-checks-summary">Checks</summary>
+    <div class="check-list" id="validation-checks"></div>
+  </details>
 </section>

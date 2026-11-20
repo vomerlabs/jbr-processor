@@ -10,34 +10,49 @@ import DownloadPanel from "../../components/DownloadPanel.astro";
 const jobId = Astro.params.jobId ?? "";
 ---
 
-<BaseLayout title={`Job ${jobId} | JBR Workbook Processor`}>
-  <main class="page" id="job-page" data-job-id={jobId}>
-    <section class="hero">
-      <h1>Process workbook</h1>
-      <p>
-        Review the inspection, choose a transmission-date range, and optionally
-        filter each input sheet by its own ICD-10 codes. Confirm the counts and
-        download the validated filtered workbook. Records without a usable date
-        are omitted automatically.{" "}
-        <a href="/">Upload another workbook</a>
+<BaseLayout title="Filter workbook | JBR Workbook Processor">
+  <main class="page" id="main" data-job-id={jobId}>
+    <div class="job-head">
+      <a class="back-link" href="/">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M19 12H5" />
+          <path d="m11 6-6 6 6 6" />
+        </svg>
+        Upload another workbook
+      </a>
+      <div class="job-title-row">
+        <h1>Filter workbook</h1>
+      </div>
+      <p class="job-sub">
+        Set the date range, add ICD-10 filters on the sheets that need them,
+        then preview the counts and build the output.
       </p>
-    </section>
+    </div>
 
     <div class="alert error hidden" id="job-error" role="alert"></div>
+    <p class="page-loading" id="job-loading" role="status">Loading workbook…</p>
 
     <WorkbookSummary />
     <DateFilterForm />
     <RecordPreview />
     <ProcessingStatus />
-    <ValidationReport />
     <DownloadPanel />
+    <ValidationReport />
 
-    <dialog id="confirm-dialog">
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
       <div class="dialog-body">
-        <h2>Confirm processing</h2>
+        <h2 id="confirm-title">Build this workbook?</h2>
         <p class="muted small">
-          The filtered workbook will be built from an independent copy of the
-          combined source. Processing may take up to a couple of minutes.
+          This creates a new filtered copy. The build can take a minute or two,
+          and the original upload is not changed.
         </p>
         <p class="muted small" id="confirm-source-note"></p>
         <dl class="summary-list" id="confirm-summary"></dl>
@@ -46,7 +61,7 @@ const jobId = Astro.params.jobId ?? "";
             Cancel
           </button>
           <button type="button" class="primary" id="confirm-process">
-            Confirm and process
+            Build workbook
           </button>
         </div>
       </div>

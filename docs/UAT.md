@@ -57,7 +57,8 @@ ICD-10 list is the union of its sources.
 
 ### 5. Validation gate and download
 
-1. Confirm a passing job shows a validation report and enables download.
+1. Confirm a passing job shows the validation banner, the `checks passed`
+   disclosure, and an enabled download.
 2. Confirm a failed job blocks the download and shows a safe error.
 3. Confirm no filesystem path, cell value, name, or serial appears in the UI
    error.
@@ -76,8 +77,8 @@ Open the filtered workbook in Excel and confirm:
 
 ### 7. Reprocessing
 
-Change the dates or per-sheet ICD selections, preview again, process, and
-download a second file.
+On a completed job, choose `Change filter`, change the dates or per-sheet ICD
+selections, preview again, build, and download a second file.
 
 Expected: a new validated workbook is produced from the same upload without
 re-uploading.

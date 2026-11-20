@@ -2,21 +2,30 @@
 // Processing state and summary.
 ---
 
-<section class="card hidden" id="processing-card">
-  <div
-    style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap"
-  >
+<section class="panel hidden" id="processing-card">
+  <div class="panel-head">
     <div>
-      <h2>Processing</h2>
-      <p class="muted small" id="processing-message"></p>
+      <h2>Build</h2>
+      <p class="panel-lede" id="processing-message"></p>
     </div>
-    <span id="processing-status" class="badge info">processing</span>
+    <div class="panel-head-actions">
+      <button type="button" class="secondary hidden" id="change-filter">
+        Change filter
+      </button>
+      <span id="processing-status" class="badge info" role="status">Processing</span>
+    </div>
   </div>
+
+  <ol class="process-steps" id="processing-steps">
+    <li data-step="processing">Filter rows and rebuild sheets</li>
+    <li data-step="recalculating">Recalculate in LibreOffice</li>
+    <li data-step="validating">Validate the output</li>
+  </ol>
 
   <div class="progress-track hidden" id="processing-progress">
     <div class="bar"></div>
   </div>
 
-  <div id="processing-error" style="margin-top:14px"></div>
-  <div id="processing-summary" style="margin-top:14px"></div>
+  <div class="processing-error" id="processing-error"></div>
+  <div class="processing-summary" id="processing-summary"></div>
 </section>

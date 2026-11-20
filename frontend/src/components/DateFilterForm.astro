@@ -3,44 +3,50 @@
 import Icd10Filter from "./Icd10Filter.astro";
 ---
 
-<section class="card hidden" id="filter-card">
-  <h2>Filter records</h2>
-  <p class="lead">
-    Start and end dates are inclusive and apply to every input sheet. Each sheet
-    also has its own optional ICD-10 code filter; leave a sheet's list unchecked
-    to keep all of its dated records. Records without a usable DATE TRANSMITTED
-    are omitted automatically. Reprocess with different dates or code
-    selections to extract another subset.
-  </p>
+<section class="panel hidden" id="filter-card">
+  <div class="panel-head">
+    <div>
+      <h2>Set the filter</h2>
+      <p class="panel-lede">
+        Start with the date range. Add ICD-10 filters only on the sheets that
+        need them.
+      </p>
+    </div>
+  </div>
 
   <form id="filter-form" novalidate>
-    <div class="grid two">
-      <div class="field">
-        <label for="start-date">Start date</label>
-        <input id="start-date" type="date" required />
+    <div class="filter-grid">
+      <div class="filter-dates">
+        <h3 class="subhead">Date range</h3>
+        <div class="field">
+          <label for="start-date">Start date</label>
+          <input id="start-date" type="date" required />
+        </div>
+        <div class="field">
+          <label for="end-date">End date</label>
+          <input id="end-date" type="date" required />
+        </div>
+        <p class="hint filter-note">
+          Inclusive on both ends. Applies to every input sheet.
+        </p>
+
+        <div class="filter-actions">
+          <button type="submit" class="accent" id="preview-button">
+            Preview counts
+          </button>
+        </div>
+        <p class="hint filter-status" id="filter-status" aria-live="polite"></p>
+        <p class="hint output-note">
+          Included rows are sorted by{" "}
+          <span class="mono">DATE TRANSMITTED</span>, and the{" "}
+          <span class="mono">NO</span> column is renumbered 1..N. The output is a
+          new file; the uploads are not changed.
+        </p>
       </div>
 
-      <div class="field">
-        <label for="end-date">End date</label>
-        <input id="end-date" type="date" required />
+      <div class="filter-codes">
+        <Icd10Filter />
       </div>
-    </div>
-
-    <Icd10Filter />
-
-    <p class="hint">
-      Filtered rows are sorted by DATE TRANSMITTED ascending; the NO column is
-      renumbered.
-    </p>
-
-    <div class="actions">
-      <button type="submit" class="secondary" id="preview-button">
-        Preview counts
-      </button>
-      <button type="button" class="primary" id="process-button" disabled>
-        Process filtered workbook
-      </button>
-      <span class="hint" id="filter-status"></span>
     </div>
   </form>
 </section>

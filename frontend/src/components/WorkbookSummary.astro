@@ -2,73 +2,93 @@
 // Workbook inspection summary.
 ---
 
-<section class="card hidden" id="workbook-summary">
-  <div
-    style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap"
-  >
+<section class="workbook-summary hidden" id="workbook-summary">
+  <div class="summary-head">
     <div>
       <h2 id="summary-filename">Workbook</h2>
-      <p class="muted small" id="summary-meta"></p>
+      <p class="summary-meta" id="summary-meta"></p>
     </div>
-    <span id="summary-status" class="badge neutral">ready</span>
+    <span id="summary-status" class="badge neutral" role="status">Loading</span>
   </div>
 
-  <div class="grid stats" id="summary-stats" style="margin-top:16px"></div>
+  <div class="summary-stats" id="summary-stats"></div>
+  <p class="summary-technical" id="summary-technical"></p>
+  <div class="summary-warnings" id="summary-warnings"></div>
 
-  <div id="source-workbooks" class="hidden">
-    <h3>Source workbooks</h3>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th class="num">#</th>
-            <th>Workbook</th>
-            <th class="num">Records</th>
-            <th>Earliest</th>
-            <th>Latest</th>
-            <th class="num">Undated</th>
-            <th class="num">Invalid</th>
-          </tr>
-        </thead>
-        <tbody id="source-list"></tbody>
-      </table>
+  <details class="audit">
+    <summary>
+      <span>Worksheet checks</span>
+      <span class="audit-meta" id="sheet-check-summary"></span>
+    </summary>
+    <div class="audit-body">
+      <div class="table-wrap" tabindex="0">
+        <table>
+          <caption class="sr-only">Worksheet checks</caption>
+          <thead>
+            <tr>
+              <th>Worksheet</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th class="num">Position</th>
+            </tr>
+          </thead>
+          <tbody id="sheet-checks"></tbody>
+        </table>
+      </div>
     </div>
-  </div>
+  </details>
 
-  <h3>Worksheet checks</h3>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Worksheet</th>
-          <th>Role</th>
-          <th>Status</th>
-          <th class="num">Position</th>
-        </tr>
-      </thead>
-      <tbody id="sheet-checks"></tbody>
-    </table>
-  </div>
+  <details class="audit">
+    <summary>
+      <span>Input coverage</span>
+      <span class="audit-meta" id="coverage-summary"></span>
+    </summary>
+    <div class="audit-body">
+      <div class="table-wrap" tabindex="0">
+        <table>
+          <caption class="sr-only">Input sheet coverage</caption>
+          <thead>
+            <tr>
+              <th>Sheet</th>
+              <th class="num">Records</th>
+              <th class="num">Unique dates</th>
+              <th>Earliest</th>
+              <th>Latest</th>
+              <th class="num">Codes</th>
+              <th class="num">No code</th>
+              <th class="num">Undated</th>
+              <th class="num">Invalid</th>
+            </tr>
+          </thead>
+          <tbody id="input-counts"></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
 
-  <h3>Input sheet coverage</h3>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Sheet</th>
-          <th class="num">Records</th>
-          <th class="num">Unique dates</th>
-          <th>Earliest</th>
-          <th>Latest</th>
-          <th class="num">ICD-10 codes</th>
-          <th class="num">No code</th>
-          <th class="num">Undated</th>
-          <th class="num">Invalid</th>
-        </tr>
-      </thead>
-      <tbody id="input-counts"></tbody>
-    </table>
-  </div>
-
-  <div id="summary-warnings" style="margin-top:16px"></div>
+  <details class="audit hidden" id="source-workbooks">
+    <summary>
+      <span>Source workbooks</span>
+      <span class="audit-meta" id="source-summary"></span>
+    </summary>
+    <div class="audit-body">
+      <div class="table-wrap" tabindex="0">
+        <table>
+          <caption class="sr-only">Source workbooks</caption>
+          <thead>
+            <tr>
+              <th class="num">Order</th>
+              <th>Workbook</th>
+              <th class="num">Records</th>
+              <th>Earliest</th>
+              <th>Latest</th>
+              <th class="num">Undated</th>
+              <th class="num">Invalid</th>
+            </tr>
+          </thead>
+          <tbody id="source-list"></tbody>
+        </table>
+      </div>
+    </div>
+  </details>
 </section>

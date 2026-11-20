@@ -8,7 +8,7 @@ interface Props {
 
 const {
   title,
-  description = "Split JBR workbooks by transmission date while preserving report layout and calculations.",
+  description = "Filter a JBR workbook by transmission date and ICD-10 code. The filtered workbook keeps all nine sheets and recalculated reports.",
 } = Astro.props;
 ---
 
@@ -19,30 +19,37 @@ const {
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content={description} />
     <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link
+      rel="preload"
+      href="/fonts/public-sans-latin.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <title>{title}</title>
   </head>
   <body>
-    <header class="site-header">
-      <div class="bar">
-        <div class="brand">
-          <a href="/">JBR Workbook Processor</a>
-          <span>Transmission-date splitting for the JBR template</span>
-        </div>
-        <div class="header-note">
-          Files are processed temporarily and are not sent to external AI
-          services.
-        </div>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true">JBR</span>
+          <span class="brand-name">Workbook Processor</span>
+        </a>
+        <p class="topbar-note">Nine-sheet JBR template</p>
       </div>
     </header>
 
     <slot />
 
-    <footer class="footer">
-      <p>
-        Supported workbook: nine-sheet JBR template with{" "}
-        <span class="mono">DATE TRANSMITTED</span>{" "}
-        in column B. Temporary files expire automatically.
-      </p>
+    <footer class="site-foot">
+      <div class="shell foot-inner">
+        <p>JBR Workbook Processor</p>
+        <p>Temporary files are removed automatically.</p>
+      </div>
     </footer>
   </body>
 </html>

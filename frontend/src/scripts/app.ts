@@ -38,11 +38,12 @@ function initUploadPage() {
     selectedFiles.forEach((file, index) => {
       const item = document.createElement("li");
       const label = document.createElement("span");
-      label.textContent = `${index + 1}. ${file.name} · ${formatBytes(file.size)}`;
+      label.textContent = `${index + 1}.  ${file.name}  ·  ${formatBytes(file.size)}`;
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "ghost";
       remove.textContent = "Remove";
+      remove.setAttribute("aria-label", `Remove ${file.name}`);
       remove.addEventListener("click", () => {
         selectedFiles.splice(index, 1);
         render();
@@ -56,9 +57,10 @@ function initUploadPage() {
       fileMeta.textContent = "";
       return;
     }
-    fileMeta.textContent = `${selectedFiles.length} file${
-      selectedFiles.length === 1 ? "" : "s"
-    } selected · ${formatBytes(totalBytes())} total. Workbooks are merged in this order.`;
+    fileMeta.textContent =
+      selectedFiles.length === 1
+        ? `1 workbook · ${formatBytes(totalBytes())}.`
+        : `${selectedFiles.length} workbooks · ${formatBytes(totalBytes())} total. They will be merged in this order.`;
   };
 
   const addFiles = (files: File[]) => {
@@ -67,12 +69,12 @@ function initUploadPage() {
 
     for (const file of files) {
       if (!file.name.toLowerCase().endsWith(".xlsx")) {
-        rejected.push(`${file.name}: choose an .xlsx workbook`);
+        rejected.push(`${file.name} is not an .xlsx file.`);
         continue;
       }
       if (file.size > MAX_FILE_BYTES) {
         rejected.push(
-          `${file.name}: ${formatBytes(file.size)} exceeds the 25 MB per-file limit`,
+          `${file.name} is ${formatBytes(file.size)}; the limit is 25 MB per workbook.`,
         );
         continue;
       }
@@ -80,12 +82,12 @@ function initUploadPage() {
     }
 
     if (selectedFiles.length + accepted.length > MAX_FILES) {
-      showStatus(`Select at most ${MAX_FILES} workbooks at a time.`, "error");
+      showStatus(`Select no more than ${MAX_FILES} workbooks.`, "error");
       return;
     }
 
     if (totalBytes() + accepted.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_BYTES) {
-      showStatus("The selected workbooks exceed the 100 MB total limit.", "error");
+      showStatus("These workbooks exceed the 100 MB total limit.", "error");
       return;
     }
 
@@ -129,32 +131,30 @@ function initUploadPage() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (selectedFiles.length === 0) {
-      showStatus("Choose at least one .xlsx workbook first.", "error");
+      showStatus("Choose at least one workbook to continue.", "error");
       return;
     }
 
     button.disabled = true;
     const originalLabel = button.textContent;
     button.textContent =
-      selectedFiles.length > 1
-        ? "Uploading, merging, and inspecting…"
-        : "Uploading and inspecting…";
+      selectedFiles.length > 1 ? "Uploading and merging…" : "Uploading…";
     showStatus(
       selectedFiles.length > 1
-        ? `Uploading ${selectedFiles.length} workbooks. Merging and recalculating may take a minute or two.`
-        : "Uploading and inspecting the workbook. This may take a few seconds.",
+        ? `Uploading ${selectedFiles.length} workbooks. Merging and recalculating can take a minute or two.`
+        : "Uploading and inspecting the workbook.",
       "info",
     );
 
     try {
       const response = await uploadWorkbooks(selectedFiles);
-      showStatus("Inspection complete. Opening the job…", "success");
+      showStatus("Inspection complete. Opening the workbook…", "success");
       window.location.assign(`/jobs/${encodeURIComponent(response.job_id)}`);
     } catch (error) {
       const message =
         error instanceof ApiError
           ? error.message
-          : "The workbook could not be uploaded.";
+          : "The workbook could not be uploaded. Try again.";
       showStatus(message, "error");
       button.disabled = false;
       button.textContent = originalLabel;

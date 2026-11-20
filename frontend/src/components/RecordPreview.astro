@@ -2,19 +2,23 @@
 // Preview counts table.
 ---
 
-<section class="card hidden" id="preview-card">
-  <h2>Preview</h2>
-  <p class="lead" id="preview-summary"></p>
+<section class="panel hidden" id="preview-card">
+  <div class="panel-head">
+    <h2>Record preview</h2>
+  </div>
+  <p class="panel-lede preview-summary" id="preview-summary" role="status" aria-live="polite"></p>
 
-  <div class="table-wrap">
+  <div id="preview-table">
+    <div class="table-wrap" tabindex="0">
     <table>
+      <caption class="sr-only">Record counts by sheet</caption>
       <thead>
         <tr>
           <th>Sheet</th>
           <th class="num">Original</th>
           <th class="num">Included</th>
-          <th class="num">Outside date range</th>
-          <th class="num">Excluded by ICD-10</th>
+          <th class="num">Outside range</th>
+          <th class="num">Code-excluded</th>
           <th class="num">No code</th>
           <th class="num">Undated</th>
           <th class="num">Invalid</th>
@@ -23,7 +27,18 @@
       <tbody id="preview-rows"></tbody>
       <tfoot id="preview-totals"></tfoot>
     </table>
+    </div>
+    <p class="table-hint">Scroll the table to see all columns.</p>
   </div>
 
-  <div id="preview-notices" style="margin-top:14px"></div>
+  <div id="preview-notices" class="preview-notices"></div>
+
+  <div class="preview-actions" id="preview-actions">
+    <p class="hint">
+      The build writes a new workbook. The original uploads stay unchanged.
+    </p>
+    <button type="button" class="primary" id="process-button" disabled>
+      Build workbook
+    </button>
+  </div>
 </section>

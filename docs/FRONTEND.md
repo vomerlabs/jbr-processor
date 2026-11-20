@@ -6,10 +6,10 @@ run in the FastAPI backend.
 
 ## Pages
 
-- `/` — upload one or more workbooks and inspect them.
-- `/jobs/{job_id}` — source summaries, inspection summary, date and ICD-10
-  filters, preview, processing confirmation, validation report, and the
-  filtered download.
+- `/` — upload one or more workbooks, inspect them, and read the template
+  constraints.
+- `/jobs/{job_id}` — workbook summary, date and ICD-10 filters, record preview,
+  processing confirmation, validation report, and the filtered download.
 
 ## Components
 
@@ -19,9 +19,9 @@ run in the FastAPI backend.
 | `WorkbookSummary.astro` | Source list, sheet checks, input counts, date coverage, ICD-10 coverage, warnings |
 | `DateFilterForm.astro` | Inclusive start/end dates and filter controls |
 | `Icd10Filter.astro` | Per-sheet accordion of searchable ICD-10 checkbox lists |
-| `RecordPreview.astro` | Per-sheet original/included/outside-range/code-excluded/no-code/undated counts |
-| `ProcessingStatus.astro` | Job state, progress, processing summary |
-| `ValidationReport.astro` | Pass/warning/fail checks and details |
+| `RecordPreview.astro` | Per-sheet counts, preview notices, and the build action |
+| `ProcessingStatus.astro` | Job state, build steps, progress, and the change-filter action |
+| `ValidationReport.astro` | Pass/warning/fail banner and collapsible checks |
 | `DownloadPanel.astro` | Filtered workbook download link |
 
 ## API integration
@@ -67,18 +67,22 @@ CI fails if that driver is bundled.
    include filter and applies to every sheet. Each sheet's ICD-10 selection is
    optional and ANDed with the date range only for that sheet.
 5. Preview counts are requested only on demand. Changing a date or toggling a
-   code invalidates the preview and disables processing until a new preview is
-   requested. Searching a sheet's code list does not invalidate the preview.
-6. Processing requires a confirmation dialog showing the dates, each sheet's
-   selection, and the included/outside-range/code-excluded/undated counts.
+   code invalidates the preview, hides the preview panel, and removes the build
+   action until a new preview is requested. Searching a sheet's code list does
+   not invalidate the preview.
+6. The build action sits in the preview panel and requires a confirmation dialog
+   showing the dates, each filtered sheet's selection, and the
+   included/outside-range/code-excluded/undated counts.
 7. The page polls the status endpoint every two seconds while processing.
-8. Completed jobs show the validation report and the filtered download. The
-   filter form stays visible so the user can change the dates or codes and
-   process another subset.
-9. Validation failure and processing failure show the safe error and allow the
-   user to re-preview and retry. Multi-line safe errors, such as total-formula
-   diagnostics, preserve their line breaks in alert boxes.
-10. Expired jobs show a message and a link to upload again.
+8. Completed jobs hide the filter card and show the build summary, download, and
+   validation report. The `Change filter` action clears the visible result panels
+   and reopens the filter for another subset.
+9. Passing validation checks are collapsed behind a `checks passed` disclosure.
+   Warning and failure reports open the check list automatically.
+10. Validation failure and processing failure show the safe error and allow the
+    user to re-preview and retry. Multi-line safe errors, such as total-formula
+    diagnostics, preserve their line breaks in alert boxes.
+11. Expired jobs show a message and a link to upload again.
 
 ## Merged uploads
 
@@ -149,8 +153,9 @@ Manual end-to-end verification:
   dated records
 - filter two sheets differently and confirm each sheet's exclusions are
   independent
-- confirm and process
-- receive a passing validation report
+- confirm and build
+- receive a passing validation banner and open the checks disclosure
 - download the filtered workbook and confirm column C matches each filtered
   sheet's selection
-- reprocess with different per-sheet selections and download the new result
+- choose `Change filter`, reprocess with different per-sheet selections, and
+  download the new result

@@ -2,18 +2,34 @@
 // Download panel.
 ---
 
-<section class="card hidden" id="download-card">
-  <h2>Download</h2>
-  <p class="lead">
-    The filtered workbook retains all nine worksheets, the report layout, and
-    the established calculations.
-  </p>
+<section class="panel hidden" id="download-card">
+  <div class="download-row">
+    <div class="download-copy">
+      <h2>Download</h2>
+      <p>
+        The filtered workbook keeps all nine sheets, the report layout, and the
+        recalculated totals. The original uploads are unchanged.
+      </p>
+      <p class="hint" id="download-note"></p>
+    </div>
 
-  <div class="actions">
-    <a class="button primary" id="download-included" href="#" download>
-      Download filtered workbook
+    <a class="button primary button-lg" id="download-included" href="#" download>
+      <svg
+        viewBox="0 0 24 24"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M12 4v11" />
+        <path d="m7.5 10.5 4.5 4.5 4.5-4.5" />
+        <path d="M4 20h16" />
+      </svg>
+      Download .xlsx
     </a>
   </div>
-
-  <p class="hint" id="download-note"></p>
 </section>

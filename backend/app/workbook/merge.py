@@ -747,7 +747,9 @@ def merge_workbooks(
             warnings.append(warning)
     if duplicates:
         warnings.append(
-            f"{duplicates} duplicate SERIAL # values were appended as separate records."
+            f"{duplicates} duplicate SERIAL # "
+            f"{'value was' if duplicates == 1 else 'values were'} appended as "
+            f"separate {'record' if duplicates == 1 else 'records'}."
         )
 
     return MergeResult(

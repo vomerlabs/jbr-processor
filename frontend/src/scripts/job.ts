@@ -44,14 +44,36 @@ const STATUS_INFO: Record<
   uploaded: { label: "Uploaded", kind: "neutral" },
   inspecting: { label: "Inspecting", kind: "info" },
   ready: { label: "Ready", kind: "info" },
-  processing: { label: "Processing", kind: "info" },
+  processing: { label: "Building", kind: "info" },
   recalculating: { label: "Recalculating", kind: "info" },
   validating: { label: "Validating", kind: "info" },
-  completed: { label: "Completed", kind: "success" },
-  rejected: { label: "Rejected", kind: "danger" },
+  completed: { label: "Complete", kind: "success" },
+  rejected: { label: "Not accepted", kind: "danger" },
   failed: { label: "Failed", kind: "danger" },
   validation_failed: { label: "Validation failed", kind: "danger" },
   expired: { label: "Expired", kind: "warning" },
+};
+
+const CHECK_LABELS: Record<string, string> = {
+  source_unchanged: "Source file unchanged",
+  uploaded_sources_unchanged: "Uploads unchanged",
+  merge_integrity: "Merge integrity",
+  package_integrity: "File package",
+  sheet_structure: "Sheet structure",
+  input_structure: "Input sheet structure",
+  total_formulas: "Total formulas",
+  reference_rows: "Report reference rows",
+  report_references: "Report references",
+  record_partition: "Record partition",
+  code_filter_consistency: "ICD-10 filter consistency",
+  record_reconciliation: "Record reconciliation",
+  report_formula_errors: "Report formula errors",
+  input_formula_errors: "Input formula errors",
+  included_totals: "Included totals",
+  full_range_identity: "Full-range identity",
+  report_print_layout: "Report print layout",
+  report_merge_layout: "Report merged cells",
+  report_dimension_layout: "Report column widths",
 };
 
 function byId<T extends HTMLElement>(id: string): T | null {
@@ -139,7 +161,7 @@ class JobPage {
   private icdSectionsInitialized = false;
 
   constructor() {
-    const page = byId<HTMLElement>("job-page");
+    const page = document.querySelector<HTMLElement>("[data-job-id]");
     this.jobId = page?.dataset.jobId ?? "";
   }
 
@@ -169,13 +191,16 @@ class JobPage {
 
   async init() {
     if (!this.jobId) {
-      this.showJobError("The job identifier is missing. Upload the workbook again.");
+      this.showJobError("This page is missing its job reference. Upload the workbook again.");
       return;
     }
 
     this.bindForm();
     this.bindIcdControls();
     this.bindDialog();
+    byId<HTMLButtonElement>("change-filter")?.addEventListener("click", () => {
+      this.showFilter();
+    });
 
     try {
       const job = await getJob(this.jobId);
@@ -183,7 +208,7 @@ class JobPage {
       this.renderInspection(job);
       this.renderStatus(job);
 
-      if (["ready", "completed", "failed", "validation_failed"].includes(job.status)) {
+      if (["ready", "failed", "validation_failed"].includes(job.status)) {
         setHidden(this.filterCard, false);
       } else {
         setHidden(this.filterCard, true);
@@ -194,6 +219,7 @@ class JobPage {
           job.status,
         )
       ) {
+        this.renderProcessing(job);
         this.startPolling();
       } else if (job.status === "completed" || job.status === "validation_failed") {
         this.renderResults(job);
@@ -203,7 +229,7 @@ class JobPage {
         this.showJobError("This job has expired. Upload the workbook again.");
       }
     } catch (error) {
-      this.handleApiError(error, "load the job");
+      this.handleApiError(error);
     }
   }
 
@@ -384,8 +410,8 @@ class JobPage {
       if (selection) {
         selection.textContent =
           count === 0
-            ? "No codes selected on this sheet: all of its dated records pass the code step."
-            : `${count} code${count === 1 ? "" : "s"} selected: non-matching and uncoded records on this sheet are omitted.`;
+            ? "No codes selected. All dated records on this sheet are kept."
+            : `${count} code${count === 1 ? "" : "s"} selected. Other records on this sheet are left out.`;
       }
 
       const clear = section.querySelector<HTMLButtonElement>(
@@ -398,7 +424,7 @@ class JobPage {
     if (globalBadge) {
       globalBadge.textContent =
         filtered.length === 0
-          ? "All sheets unfiltered"
+          ? "No sheets filtered"
           : `${filtered.length} sheet${filtered.length === 1 ? "" : "s"} · ${total} code${total === 1 ? "" : "s"}`;
       globalBadge.className = `badge ${filtered.length === 0 ? "neutral" : "info"}`;
     }
@@ -407,7 +433,7 @@ class JobPage {
     if (summary) {
       summary.textContent =
         filtered.length === 0
-          ? "No per-sheet ICD-10 filters selected."
+          ? "No per-sheet filters selected."
           : filtered
               .map(
                 (item) =>
@@ -515,7 +541,7 @@ class JobPage {
       const selection = element(
         "p",
         "hint icd-sheet-selection",
-        "No codes selected on this sheet: all of its dated records pass the code step.",
+        "No codes selected. All dated records on this sheet are kept.",
       );
       body.append(controls, list, selection);
     }
@@ -566,7 +592,7 @@ class JobPage {
         unavailable.classList.remove("hidden");
         unavailable.textContent =
           inspection.icd10.reason ??
-          "No input sheet has usable ICD-10 codes. Filtering stays date-only.";
+          "No input sheet has a readable code list. This job will filter by date only.";
       } else {
         unavailable.classList.add("hidden");
       }
@@ -601,12 +627,16 @@ class JobPage {
       return;
     }
 
+    document.title = `${job.filename} · JBR Workbook Processor`;
+
     setHidden(this.summaryCard, false);
+    setHidden(byId("job-loading"), true);
     const filename = byId("summary-filename");
     if (filename) {
+      const others = job.source_count - 1;
       filename.textContent =
-        job.source_count > 1
-          ? `${job.filename} + ${job.source_count - 1} more`
+        others > 0
+          ? `${job.filename} and ${others} other${others === 1 ? "" : "s"}`
           : job.filename;
     }
 
@@ -618,12 +648,18 @@ class JobPage {
       meta.textContent = [
         `Uploaded ${formatDateTime(job.created_at)}`,
         `Expires ${formatDateTime(job.expires_at)}`,
-        `${job.source_count} source workbook${job.source_count === 1 ? "" : "s"}`,
-        `${inspection.formula_inventory.total.toLocaleString()} formulas`,
-        `${inspection.formula_inventory.external_formula_cells} external formula cells`,
-        availableIcdSheets > 0
-          ? `${inspection.icd10.distinct_codes.toLocaleString()} ICD-10 codes`
-          : "ICD-10 filter unavailable",
+        job.source_count === 1
+          ? "1 workbook"
+          : `${job.source_count} workbooks merged`,
+      ].join(" · ");
+    }
+
+    const technical = byId("summary-technical");
+    if (technical) {
+      const external = inspection.formula_inventory.external_formula_cells;
+      technical.textContent = [
+        `${inspection.formula_inventory.total.toLocaleString()} formula cells`,
+        `${external} external formula cell${external === 1 ? "" : "s"}`,
       ].join(" · ");
     }
 
@@ -642,9 +678,12 @@ class JobPage {
           : "No dates",
       ),
       statCard("Input sheets", String(inspection.input_sheets.length)),
-      statCard("Report sheets", String(inspection.expected_sheets.length - inspection.input_sheets.length)),
-      statCard("Formula cells", inspection.formula_inventory.total.toLocaleString()),
-      statCard("External links", String(inspection.formula_inventory.external_link_count)),
+      statCard(
+        "Report sheets",
+        String(
+          inspection.expected_sheets.length - inspection.input_sheets.length,
+        ),
+      ),
       statCard(
         "ICD-10 codes",
         availableIcdSheets > 0
@@ -652,6 +691,12 @@ class JobPage {
           : "Unavailable",
       ),
     );
+
+    const present = inspection.sheets.filter((sheet) => sheet.present).length;
+    const sheetSummary = byId("sheet-check-summary");
+    if (sheetSummary) {
+      sheetSummary.textContent = `${present} of ${inspection.sheets.length} present`;
+    }
 
     const sheetChecks = byId("sheet-checks");
     clear(sheetChecks);
@@ -671,6 +716,11 @@ class JobPage {
           cell(sheet.position ?? "—", "num"),
         ]),
       );
+    }
+
+    const coverageSummary = byId("coverage-summary");
+    if (coverageSummary) {
+      coverageSummary.textContent = `${totalRecords(inspection).toLocaleString()} records · ${inspection.input_sheets.length} sheets`;
     }
 
     const counts = byId("input-counts");
@@ -706,7 +756,7 @@ class JobPage {
       if (!allWarnings.includes(warning)) allWarnings.push(warning);
     }
     if (allWarnings.length === 0) {
-      warnings?.append(alertBox("No structural warnings were detected.", "success"));
+      warnings?.append(element("p", "note-ok", "No template warnings."));
     } else {
       for (const warning of allWarnings) {
         warnings?.append(alertBox(warning, "warning"));
@@ -725,6 +775,11 @@ class JobPage {
       end.min = range.earliest;
       end.max = range.latest;
     }
+
+    const filterStatus = byId("filter-status");
+    if (filterStatus && !filterStatus.textContent) {
+      filterStatus.textContent = "Preview the counts before building.";
+    }
   }
 
   private renderSources(job: JobResponse) {
@@ -733,6 +788,10 @@ class JobPage {
     if (!section || !list) return;
 
     setHidden(section, job.source_count <= 1);
+    const sourceSummary = byId("source-summary");
+    if (sourceSummary) {
+      sourceSummary.textContent = `${job.source_count} workbooks, merged in upload order`;
+    }
     clear(list);
     for (const source of job.sources) {
       const name = cell(source.filename);
@@ -763,17 +822,44 @@ class JobPage {
 
     if (job.status === "completed") {
       this.renderDownloads(job);
-      setHidden(this.filterCard, false);
+      setHidden(this.filterCard, true);
       setHidden(this.previewCard, true);
+      setHidden(byId("change-filter"), false);
       const status = byId("filter-status");
-      if (status) status.textContent = "Change the dates or ICD-10 codes to process another subset.";
+      if (status) {
+        status.textContent = "Change the dates or codes to build another workbook.";
+      }
     } else {
       setHidden(this.downloadCard, true);
-      setHidden(this.filterCard, job.status === "failed" || job.status === "validation_failed" ? false : true);
-      if (job.status === "validation_failed" || job.status === "failed") {
+      setHidden(byId("change-filter"), true);
+      if (job.status === "failed" || job.status === "validation_failed") {
+        setHidden(this.filterCard, false);
         this.invalidatePreview();
+      } else {
+        setHidden(this.filterCard, job.status !== "ready");
       }
     }
+  }
+
+  private showFilter() {
+    setHidden(this.processingCard, true);
+    setHidden(this.validationCard, true);
+    setHidden(this.downloadCard, true);
+    setHidden(this.previewCard, true);
+    setHidden(this.filterCard, false);
+    setHidden(byId("change-filter"), true);
+    const status = byId("filter-status");
+    if (status) {
+      status.textContent = "Change the dates or codes, then preview again.";
+    }
+    const reduceMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    this.filterCard?.scrollIntoView({
+      block: "start",
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+    byId<HTMLInputElement>("start-date")?.focus({ preventScroll: true });
   }
 
   private renderProcessing(job: StatusLike) {
@@ -784,16 +870,22 @@ class JobPage {
     const message = byId("processing-message");
     if (message) {
       const messages: Partial<Record<JobStatus, string>> = {
-        processing: "Building the filtered workbook, repairing report formulas, and recalculating with LibreOffice.",
-        recalculating: "LibreOffice is recalculating the filtered workbook.",
-        validating: "Validating structure, records, formulas, numbers, and report layout.",
-        completed: "Validation passed. The download is ready.",
-        validation_failed: "Validation failed. The download is blocked.",
-        failed: "Processing failed. Review the message below and try again.",
-        rejected: "The workbook was rejected. Upload a valid workbook to continue.",
+        processing: "Filtering records and rebuilding the four input sheets.",
+        recalculating: "Recalculating totals and the five report sheets in LibreOffice.",
+        validating: "Checking structure, record counts, formulas, and report layout.",
+        completed:
+          job.validation?.status === "warning"
+            ? "Build complete. Review the warnings before you use the workbook."
+            : "Build complete. The workbook passed validation.",
+        validation_failed:
+          "A critical validation check failed. The download is blocked.",
+        failed: "The build failed. Read the message below, adjust the filter, and try again.",
+        rejected: "This workbook was not accepted. Upload a corrected workbook.",
       };
-      message.textContent = messages[job.status] ?? "Processing state updated.";
+      message.textContent = messages[job.status] ?? "Build state updated.";
     }
+
+    this.renderSteps(job.status);
 
     setHidden(
       byId("processing-progress"),
@@ -810,6 +902,28 @@ class JobPage {
     clear(summary);
     if (job.process_summary) {
       summary?.append(this.processSummary(job.process_summary));
+    }
+  }
+
+  private renderSteps(status: JobStatus) {
+    const steps = Array.from(
+      document.querySelectorAll<HTMLElement>("#processing-steps li"),
+    );
+    const order: JobStatus[] = ["processing", "recalculating", "validating"];
+    const current = order.indexOf(status);
+    for (const [index, step] of steps.entries()) {
+      if (status === "completed") {
+        step.dataset.state = "done";
+        step.removeAttribute("aria-current");
+      } else if (current >= 0) {
+        step.dataset.state =
+          index < current ? "done" : index === current ? "current" : "";
+        if (index === current) step.setAttribute("aria-current", "step");
+        else step.removeAttribute("aria-current");
+      } else {
+        step.dataset.state = "";
+        step.removeAttribute("aria-current");
+      }
     }
   }
 
@@ -832,21 +946,21 @@ class JobPage {
       ),
     );
 
-    const details = element("div", "alert info");
-    details.style.marginTop = "12px";
+    const details = element("p", "build-note");
     const filteredSheets = summary.sheets.filter(
       (sheet) => sheet.selected_codes.length > 0,
     );
     const codeNote =
       filteredSheets.length === 0
-        ? " No ICD-10 code filters."
-        : ` ICD-10 filters: ${filteredSheets
+        ? "No ICD-10 filters applied."
+        : `ICD-10 filters: ${filteredSheets
             .map((sheet) => `${sheet.name} (${sheet.selected_codes.length})`)
-            .join(", ")}; other sheets unfiltered.`;
+            .join(", ")}.`;
     details.textContent =
-      `Filtered output: ${summary.output.report_formula_rewrites.toLocaleString()} report references repaired, ` +
-      `${summary.output.external_replacements} external references replaced, ` +
-      `${summary.output.injected_cells.toLocaleString()} recalculated values.${codeNote}`;
+      `${summary.output.report_formula_rewrites.toLocaleString()} report references rebuilt · ` +
+      `${summary.output.external_replacements} external links replaced · ` +
+      `${summary.output.injected_cells.toLocaleString()} values recalculated. ` +
+      codeNote;
 
     const container = element("div");
     container.append(wrapper, details);
@@ -859,12 +973,14 @@ class JobPage {
     const banner = byId("validation-banner");
     clear(banner);
     if (report.status === "pass") {
-      banner?.append(alertBox("All critical validation checks passed.", "success"));
+      banner?.append(alertBox("All critical checks passed. The download is ready.", "success"));
     } else if (report.status === "warning") {
-      banner?.append(alertBox("Validation passed with non-critical warnings.", "warning"));
+      banner?.append(
+        alertBox("Validation passed with warnings. Review them before relying on the workbook.", "warning"),
+      );
     } else {
       banner?.append(
-        alertBox("Critical validation checks failed. Downloads are blocked.", "error"),
+        alertBox("A critical check failed. The download is blocked.", "error"),
       );
     }
 
@@ -873,42 +989,69 @@ class JobPage {
     for (const check of report.checks) {
       checks?.append(this.validationCheck(check));
     }
+
+    const fold = byId<HTMLDetailsElement>("validation-checks-fold");
+    if (fold) fold.open = report.status !== "pass";
+    const checksSummary = byId("validation-checks-summary");
+    if (checksSummary) {
+      const count = report.checks.length;
+      checksSummary.textContent =
+        report.status === "pass"
+          ? `${count} checks passed`
+          : `${count} checks`;
+    }
   }
 
   private validationCheck(check: ValidationCheck): HTMLElement {
-    const wrapper = element("div", "check-item");
+    const wrapper = element("div", `check-item ${check.status}`);
     const head = element("div", "check-head");
-    head.append(
-      element("div", "check-name", humanize(check.name)),
-      (() => {
-        const badge = element("span");
-        const kind =
-          check.status === "pass"
-            ? "success"
-            : check.status === "fail"
-              ? "danger"
-              : "warning";
-        setBadge(badge, humanize(check.status), kind);
-        return badge;
-      })(),
+    const name = element(
+      "div",
+      "check-name",
+      CHECK_LABELS[check.name] ?? humanize(check.name),
     );
+    if (check.status === "pass") {
+      name.prepend(element("span", "sr-only", "Pass. "));
+    }
+    head.append(name);
+    if (check.status !== "pass") {
+      const badge = element("span");
+      setBadge(
+        badge,
+        humanize(check.status),
+        check.status === "fail" ? "danger" : "warning",
+      );
+      head.append(badge);
+    }
     wrapper.append(head, element("div", "check-message", check.message));
 
     if (check.details && Object.keys(check.details).length > 0) {
-      const details = element("dl", "details");
+      const detailList = element("dl", "details");
       for (const [key, value] of Object.entries(check.details)) {
-        details.append(element("dt", undefined, humanize(key)));
+        detailList.append(element("dt", undefined, humanize(key)));
         const dd = document.createElement("dd");
         if (Array.isArray(value)) {
           const shown = value.slice(0, 6).map((item) => String(item));
           dd.textContent = shown.join(", ");
-          if (value.length > shown.length) dd.textContent += `, +${value.length - shown.length} more`;
+          if (value.length > shown.length) {
+            dd.textContent += `, +${value.length - shown.length} more`;
+          }
         } else {
           dd.textContent = String(value);
         }
-        details.append(dd);
+        detailList.append(dd);
       }
-      wrapper.append(details);
+
+      if (check.status === "pass") {
+        const fold = element("details", "check-details");
+        fold.append(
+          element("summary", undefined, "Details"),
+          detailList,
+        );
+        wrapper.append(fold);
+      } else {
+        wrapper.append(detailList);
+      }
     }
 
     return wrapper;
@@ -926,7 +1069,7 @@ class JobPage {
 
     const note = byId("download-note");
     if (note && this.job) {
-      note.textContent = `Temporary files are available until ${formatDateTime(this.job.expires_at)}.`;
+      note.textContent = `Available until ${formatDateTime(this.job.expires_at)}. Download before the job expires.`;
     }
   }
 
@@ -937,7 +1080,7 @@ class JobPage {
     if (processButton) processButton.disabled = true;
     setHidden(this.previewCard, true);
     const status = byId("filter-status");
-    if (status) status.textContent = "Preview counts after changing the dates or per-sheet ICD-10 filters.";
+    if (status) status.textContent = "Change the dates or codes, then preview again.";
   }
 
   private currentFilter(): PreviewRequest | null {
@@ -945,11 +1088,11 @@ class JobPage {
     const end = byId<HTMLInputElement>("end-date")?.value ?? "";
 
     if (!start || !end) {
-      this.showPreviewError("Choose a start date and an end date.");
+      this.showPreviewError("Choose both a start date and an end date.");
       return null;
     }
     if (start > end) {
-      this.showPreviewError("The start date must not be after the end date.");
+      this.showPreviewError("The start date must be on or before the end date.");
       return null;
     }
 
@@ -979,7 +1122,14 @@ class JobPage {
       this.preview = preview;
       this.previewRequest = payload;
       this.renderPreview(preview, payload);
-      if (status) status.textContent = "Preview updated.";
+      if (status) status.textContent = "Preview ready.";
+      const reduceMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+      this.previewCard?.scrollIntoView({
+        block: "start",
+        behavior: reduceMotion ? "auto" : "smooth",
+      });
     } catch (error) {
       this.preview = null;
       this.previewRequest = null;
@@ -994,6 +1144,8 @@ class JobPage {
 
   private showPreviewError(message: string) {
     setHidden(this.previewCard, false);
+    setHidden(byId("preview-table"), true);
+    setHidden(byId("preview-actions"), true);
     const summary = byId("preview-summary");
     if (summary) summary.textContent = "";
     clear(byId("preview-rows"));
@@ -1007,6 +1159,8 @@ class JobPage {
 
   private renderPreview(preview: PreviewResponse, payload: PreviewRequest) {
     setHidden(this.previewCard, false);
+    setHidden(byId("preview-table"), false);
+    setHidden(byId("preview-actions"), false);
 
     const summary = byId("preview-summary");
     if (summary) {
@@ -1016,10 +1170,10 @@ class JobPage {
       const codeLabel =
         filteredSheets.length === 0
           ? " · no ICD-10 filters"
-          : ` · ${filteredSheets.length} of ${preview.sheets.length} sheets filtered`;
+          : ` · ${filteredSheets.length} of ${preview.sheets.length} sheets filtered by code`;
       summary.textContent = `${formatDate(payload.start_date)} to ${formatDate(
         payload.end_date,
-      )}${codeLabel}`;
+      )} · ${preview.totals.included.toLocaleString()} of ${preview.totals.original.toLocaleString()} records included${codeLabel}`;
     }
 
     const rows = byId("preview-rows");
@@ -1066,12 +1220,12 @@ class JobPage {
           : "";
       notices?.append(
         alertBox(
-          `${preview.totals.undated} undated or invalid records were omitted from the filtered workbook${invalidNote}.`,
+          `${preview.totals.undated.toLocaleString()} records without a usable date will be left out${invalidNote}.`,
           "info",
         ),
       );
     } else {
-      notices?.append(alertBox("All records have usable dates.", "success"));
+      notices?.append(alertBox("Every record has a usable date.", "success"));
     }
 
     if (preview.code_filter_active) {
@@ -1080,18 +1234,18 @@ class JobPage {
       if (codeExcluded > 0) {
         const uncodedNote =
           uncoded > 0
-            ? `, including ${uncoded} with no ICD-10 code`
+            ? `, including ${uncoded.toLocaleString()} with no code`
             : "";
         notices?.append(
           alertBox(
-            `${codeExcluded} dated records were excluded by the per-sheet ICD-10 filters${uncodedNote}.`,
+            `${codeExcluded.toLocaleString()} dated records are excluded by the ICD-10 filters${uncodedNote}.`,
             "info",
           ),
         );
       } else {
         notices?.append(
           alertBox(
-            "All dated records in range match the filters on their sheets.",
+            "Every dated record in range matches its sheet's code filter.",
             "success",
           ),
         );
@@ -1101,7 +1255,7 @@ class JobPage {
     if (preview.totals.included === 0) {
       notices?.append(
         alertBox(
-          "No records match the current filters. Processing will produce an empty filtered workbook.",
+          "No records match these filters. The build will produce an empty filtered workbook.",
           "warning",
         ),
       );
@@ -1118,27 +1272,34 @@ class JobPage {
     const summary = byId("confirm-summary");
     clear(summary);
     if (summary && this.preview) {
-      const codeEntries = this.preview.sheets.map((sheet) => {
+      const filteredSheets = this.preview.sheets.filter(
+        (sheet) => sheet.selected_codes.length > 0,
+      );
+      const codeEntries = filteredSheets.map((sheet) => {
         const selected = sheet.selected_codes;
         const shown = selected.slice(0, 6).join(", ");
         const extra =
           selected.length > 6 ? `, +${selected.length - 6} more` : "";
-        const value =
-          selected.length === 0
-            ? "All codes"
-            : `${selected.length} selected: ${shown}${extra}`;
-        return [`ICD-10 · ${sheet.name}`, value] as [string, string];
+        return [
+          `ICD-10 · ${sheet.name}`,
+          `${selected.length} selected: ${shown}${extra}`,
+        ] as [string, string];
       });
       const entries: Array<[string, string]> = [
-        ["Dates", `${formatDate(this.previewRequest.start_date)} – ${formatDate(this.previewRequest.end_date)}`],
-        ...codeEntries,
+        [
+          "Date range",
+          `${formatDate(this.previewRequest.start_date)} to ${formatDate(this.previewRequest.end_date)}`,
+        ],
+        ...(filteredSheets.length === 0
+          ? ([["ICD-10 filters", "None"]] as Array<[string, string]>)
+          : codeEntries),
         ["Included records", this.preview.totals.included.toLocaleString()],
-        ["Outside date range", this.preview.totals.not_selected.toLocaleString()],
+        ["Outside the range", this.preview.totals.not_selected.toLocaleString()],
         [
           "Excluded by ICD-10",
           (this.preview.totals.code_excluded ?? 0).toLocaleString(),
         ],
-        ["Undated omitted", this.preview.totals.undated.toLocaleString()],
+        ["Undated", this.preview.totals.undated.toLocaleString()],
       ];
       for (const [label, value] of entries) {
         summary.append(element("dt", undefined, label), element("dd", undefined, value));
@@ -1147,16 +1308,16 @@ class JobPage {
 
     const sourceNote = byId("confirm-source-note");
     if (sourceNote) {
-      sourceNote.textContent = this.job
-        ? this.job.source_count > 1
-          ? `${this.job.source_count} workbooks will be merged in upload order before filtering.`
-          : "The filtered workbook will be built from the uploaded workbook."
+      const merged = (this.job?.source_count ?? 0) > 1;
+      sourceNote.textContent = merged
+        ? `${this.job?.source_count} workbooks will be merged in upload order before filtering.`
         : "";
+      sourceNote.classList.toggle("hidden", !merged);
     }
 
     if (dialog && typeof dialog.showModal === "function") {
       dialog.showModal();
-    } else if (window.confirm("Process the filtered workbook now?")) {
+    } else if (window.confirm("Build the filtered workbook now?")) {
       void this.startProcessing();
     }
   }
@@ -1172,10 +1333,12 @@ class JobPage {
     setHidden(this.previewCard, true);
     setHidden(this.downloadCard, true);
     setHidden(this.validationCard, true);
+    setHidden(byId("change-filter"), true);
     const message = byId("processing-message");
-    if (message) message.textContent = "Starting processing…";
+    if (message) message.textContent = "Starting the build…";
     setBadge(byId("processing-status"), "Processing", "info");
     setHidden(byId("processing-progress"), false);
+    this.renderSteps("processing");
     clear(byId("processing-error"));
     clear(byId("processing-summary"));
 
@@ -1185,7 +1348,7 @@ class JobPage {
       this.startPolling();
     } catch (error) {
       const message =
-        error instanceof ApiError ? error.message : "Processing could not be started.";
+        error instanceof ApiError ? error.message : "The build could not be started.";
       const errorBox = byId("processing-error");
       clear(errorBox);
       errorBox?.append(alertBox(message, "error"));
@@ -1215,7 +1378,7 @@ class JobPage {
   private async poll() {
     if (Date.now() - this.pollStartedAt > POLL_TIMEOUT_MS) {
       this.showProcessingError(
-        "Processing is taking longer than expected. Refresh the page to check the latest status.",
+        "The build is taking longer than expected. Refresh the page to check the latest status.",
       );
       return;
     }
@@ -1237,7 +1400,7 @@ class JobPage {
             this.showJobError("This job has expired. Upload the workbook again.");
           }
         } catch (error) {
-          this.handleApiError(error, "load the final job result");
+          this.handleApiError(error);
         }
         return;
       }
@@ -1253,7 +1416,7 @@ class JobPage {
       this.pollFailures += 1;
       if (this.pollFailures >= 5) {
         this.showProcessingError(
-          "The processing status could not be retrieved. Refresh the page to try again.",
+          "The build status could not be retrieved. Refresh the page to try again.",
         );
         return;
       }
@@ -1270,17 +1433,19 @@ class JobPage {
   }
 
   private showJobError(message: string) {
+    setHidden(byId("job-loading"), true);
     const box = byId("job-error");
     if (!box) return;
     box.className = "alert error";
-    box.textContent = message;
+    box.replaceChildren();
+    box.append(element("p", undefined, message));
     const link = document.createElement("a");
     link.href = "/";
-    link.textContent = " Upload the workbook again.";
+    link.textContent = "Upload another workbook";
     box.append(link);
   }
 
-  private handleApiError(error: unknown, action: string) {
+  private handleApiError(error: unknown) {
     if (error instanceof ApiError) {
       if (error.status === 410) {
         this.showJobError("This job has expired. Upload the workbook again.");
@@ -1290,15 +1455,15 @@ class JobPage {
         this.showJobError("The job was not found. Upload the workbook again.");
         return;
       }
-      this.showJobError(`Could not ${action}: ${error.message}`);
+      this.showJobError(`The job could not be loaded. ${error.message}`);
       return;
     }
-    this.showJobError(`Could not ${action}.`);
+    this.showJobError(`The job could not be loaded. Check the connection and try again.`);
   }
 }
 
 function initJobPage() {
-  const page = byId<HTMLElement>("job-page");
+  const page = document.querySelector<HTMLElement>("[data-job-id]");
   if (!page) return;
   const controller = new JobPage();
   void controller.init();

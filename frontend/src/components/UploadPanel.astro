@@ -2,21 +2,31 @@
 // Upload panel used on the landing page.
 ---
 
-<section class="card" id="upload-card">
-  <h2>Upload the JBR workbook</h2>
-  <p class="lead">
-    Choose one or more supported nine-sheet <span class="mono">.xlsx</span> files.
-    Multiple workbooks are merged in selection order before filtering. The
-    upload is inspected for dates and per-sheet ICD-10 codes in column C, and
-    the original uploads are never modified.
-  </p>
+<section class="upload-panel" id="upload-card">
+  <div class="upload-head">
+    <h2>Upload workbooks</h2>
+    <span class="meta">1–6 .xlsx files</span>
+  </div>
 
   <form id="upload-form" novalidate>
     <label class="dropzone" id="dropzone" for="file-input">
-      <strong>Drop one or more workbooks here</strong>
-      <span class="hint">
-        or click to choose files. Accepts .xlsx up to 25 MB each, 100 MB total,
-        and 6 files. Macros are not supported.
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M12 16V4" />
+        <path d="m7.5 8.5 4.5-4.5 4.5 4.5" />
+        <path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" />
+      </svg>
+      <strong class="dz-title">Drop workbooks here</strong>
+      <span class="dz-hint">or <span>choose files</span> from your computer</span>
+      <span class="dz-constraints">
+        .xlsx only · 25 MB each · 100 MB total · no macros
       </span>
       <input
         id="file-input"
@@ -27,21 +37,21 @@
       />
     </label>
 
-    <p id="file-meta" class="file-meta" role="status" aria-live="polite"></p>
+    <p id="file-meta" class="file-meta"></p>
     <ul id="file-list" class="file-list"></ul>
 
-    <div class="actions">
-      <button id="upload-button" class="primary" type="submit" disabled>
-        Upload and inspect
+    <div class="upload-actions">
+      <button id="upload-button" class="accent" type="submit" disabled>
+        Inspect workbooks
       </button>
-      <span class="hint">Inspection may take several seconds; merged uploads take longer.</span>
+      <span class="hint">A single workbook takes a few seconds. Merged uploads take longer.</span>
     </div>
   </form>
 
   <div id="upload-status" class="hidden" role="status" aria-live="polite"></div>
 
-  <div class="alert info" style="margin-top:18px">
-    Workbook contents are sensitive. Files are processed in isolated temporary
-    storage, are not sent to AI services, and expire automatically.
-  </div>
+  <p class="privacy-note">
+    Files are processed on this server, are not sent to an AI service, and are
+    deleted automatically. Original uploads are never modified.
+  </p>
 </section>
