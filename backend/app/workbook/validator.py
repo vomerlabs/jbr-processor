@@ -26,6 +26,7 @@ from app.workbook.formula_rewriter import (
 )
 from app.workbook.icd10 import parse_codes
 from app.workbook.io import load_workbook_safe
+from app.workbook.report_period import report_period_label
 from app.workbook.row_rebuilder import index_cells
 from app.workbook.schema import (
     DATE_COLUMN,
@@ -37,6 +38,7 @@ from app.workbook.schema import (
     ICD10_HEADER_LABELS,
     INPUT_SHEETS,
     NO_COLUMN,
+    REPORT_PERIOD_CELL,
     REPORT_SHEETS,
     normalize_label,
 )
@@ -908,6 +910,27 @@ def _report_layout(
     return print_check, merge_check, dimension_check
 
 
+def _report_period(output: Workbook, plan: SplitPlan) -> ValidationCheck:
+    expected = report_period_label(plan.start_date, plan.end_date)
+    problems = [
+        sheet_name
+        for sheet_name in REPORT_SHEETS
+        if sheet_name not in output.sheetnames
+        or output[sheet_name][REPORT_PERIOD_CELL].value != expected
+    ]
+    period_check = _check(
+        "report_period_label",
+        not problems,
+        "Report period labels match the processed date range."
+        if not problems
+        else "Report period labels are missing or do not match the processed "
+        "date range.",
+        critical=False,
+        details={"sheets": problems[:10]} if problems else None,
+    )
+    return period_check
+
+
 def validate_outputs(
     source_path: Path,
     inspection: WorkbookInspection,
@@ -963,6 +986,7 @@ def validate_outputs(
         checks.append(print_check)
         checks.append(merge_check)
         checks.append(dimension_check)
+        checks.append(_report_period(output, plan))
         report_cells, total_columns = _collect_value_requirements(
             output, build.sheets
         )

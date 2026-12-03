@@ -21,6 +21,7 @@ from app.workbook.external_links import count_external_link_parts, strip_externa
 from app.workbook.formula_inventory import cell_column
 from app.workbook.formula_rewriter import repair_report_formulas
 from app.workbook.io import load_workbook_safe
+from app.workbook.report_period import apply_report_period
 from app.workbook.row_rebuilder import (
     RowSnapshot,
     clear_values_from,
@@ -392,6 +393,11 @@ def _build_output(
             result.report_formula_rewrites,
             result.external_replacements,
         ) = repair_report_formulas(workbook, old_to_new_rows, reference_rows)
+
+        period_sheets = apply_report_period(
+            workbook, plan.start_date, plan.end_date
+        )
+        log_event(logger, "report_period_updated", count=len(period_sheets))
 
         try:
             workbook.calculation.fullCalcOnLoad = True

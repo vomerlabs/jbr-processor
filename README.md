@@ -453,6 +453,8 @@ endpoint. It contains:
 - input total reconciliation for plain `SUM` total columns,
 - full-range report identity when the filter selects every record,
 - report print-layout and merged-cell checks,
+- report period label (`FOR THE PERIOD OF ...` on `A5` of the five report
+  sheets) matching the processed date range,
 - external-link and package-integrity checks,
 - for merged jobs, source checksum and combined-record integrity checks.
 

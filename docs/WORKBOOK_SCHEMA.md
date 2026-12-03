@@ -147,6 +147,24 @@ report intentionally leaves at zero. The padded variant has no intentional
 zeros; those reference-row cells are formulas. Validation uses the intentional
 zeros reported by the source inspection rather than a hard-coded list.
 
+### Report period label
+
+Each report sheet carries a literal title in the merged cell `A5:G5`, for
+example `FOR THE PERIOD OF SEPTEMBER 1-30, 2026`. Uploads can carry a stale label
+from an earlier month, so the filtered output rewrites `A5` from the job's
+selected date range:
+
+- same day: `SEPTEMBER 1, 2026`
+- same month: `SEPTEMBER 1-30, 2026`
+- same year, different months: `SEPTEMBER 30 - OCTOBER 29, 2026`
+- different years: `DECEMBER 1, 2025 - JANUARY 31, 2026`
+
+The writer replaces a blank `A5` or one that already starts with
+`FOR THE PERIOD OF `; any other content is left untouched, so a template
+deviation is reported by validation instead of overwritten. Month names are
+uppercase English and do not depend on the server locale. The merge, bold
+centered style, and row/column dimensions are preserved.
+
 ## Structural features to preserve
 
 - Worksheet names, order, visibility, and tab properties.
@@ -157,7 +175,8 @@ zeros reported by the source inspection rather than a hard-coded list.
 - Print area, print titles, page orientation, scaling, margins, and
   headers/footers.
 - Number formats and cell styles on retained rows.
-- The five report sheet layouts.
+- The five report sheet layouts, except the `A5` period label, which is
+  refreshed from the processed date range.
 
 ## Known source anomalies
 

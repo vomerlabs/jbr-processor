@@ -49,6 +49,9 @@ ICD10_HEADER_LABELS = (
 ICD10_COLUMN = 3
 NO_COLUMN = 7
 
+# The report title "FOR THE PERIOD OF ..." is the merged top-left cell A5:G5.
+REPORT_PERIOD_CELL = "A5"
+
 GRAND_TOTAL_LABEL = "GRAND TOTAL"
 
 # Summary block is always the three rows immediately following the last record.

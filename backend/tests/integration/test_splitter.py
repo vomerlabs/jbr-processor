@@ -11,8 +11,9 @@ from app.core.security import sha256_file
 from app.workbook.external_links import count_external_link_parts
 from app.workbook.icd10 import parse_codes
 from app.workbook.io import load_workbook_safe
+from app.workbook.report_period import report_period_label
 from app.workbook.row_rebuilder import translate_row_formula
-from app.workbook.schema import EXPECTED_SHEETS
+from app.workbook.schema import EXPECTED_SHEETS, REPORT_PERIOD_CELL, REPORT_SHEETS
 from app.workbook.split_plan import build_split_plan
 from app.workbook.splitter import build_filtered_workbook
 
@@ -54,6 +55,21 @@ def test_build_filtered_workbook_one_day(
         workbook = load_workbook_safe(result.path, data_only=False)
         try:
             assert workbook.sheetnames == EXPECTED_SHEETS
+
+            expected_period = report_period_label(
+                date(2026, 9, 1), date(2026, 9, 1)
+            )
+            assert expected_period == "FOR THE PERIOD OF SEPTEMBER 1, 2026"
+            for sheet_name in REPORT_SHEETS:
+                report_sheet = workbook[sheet_name]
+                period_cell = report_sheet[REPORT_PERIOD_CELL]
+                assert period_cell.value == expected_period
+                assert "A5:G5" in {
+                    str(cell_range)
+                    for cell_range in report_sheet.merged_cells.ranges
+                }
+                assert period_cell.font.b is True
+                assert period_cell.alignment.horizontal == "center"
 
             for build in result.sheets:
                 worksheet = workbook[build.sheet]

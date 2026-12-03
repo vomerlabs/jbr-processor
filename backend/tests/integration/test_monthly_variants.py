@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import time
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from app.workbook.inspector_stream import inspect_workbook_stream
+from app.workbook.io import load_workbook_safe
 from app.workbook.merge import _validate_sources
+from app.workbook.schema import REPORT_PERIOD_CELL, REPORT_SHEETS
 from app.workbook.sources import SourceWorkbook
+from app.workbook.split_plan import build_split_plan_from_index
+from app.workbook.splitter import build_filtered_workbook
 
 REFERENCE_DIR = Path(__file__).resolve().parents[3] / "reference" / "test"
 JULY = REFERENCE_DIR / "07 july jbr 2026(1).xlsx"
@@ -59,6 +64,29 @@ def test_monthly_workbooks_merge_validation_passes_in_either_order() -> None:
 
     _validate_sources(_sources(JULY, AUGUST))
     _validate_sources(_sources(AUGUST, JULY))
+
+
+def test_monthly_workbook_replaces_stale_period_label(tmp_path: Path) -> None:
+    _require_fixtures()
+
+    inspection, index = inspect_workbook_stream(AUGUST)
+    plan = build_split_plan_from_index(
+        index,
+        inspection,
+        start_date=date(2026, 9, 30),
+        end_date=date(2026, 10, 29),
+    )
+    result = build_filtered_workbook(
+        AUGUST, inspection, plan, tmp_path / "outputs"
+    )
+
+    workbook = load_workbook_safe(result.path, data_only=False)
+    try:
+        expected = "FOR THE PERIOD OF SEPTEMBER 30 - OCTOBER 29, 2026"
+        for sheet_name in REPORT_SHEETS:
+            assert workbook[sheet_name][REPORT_PERIOD_CELL].value == expected
+    finally:
+        workbook.close()
 
 
 def _upload(client, first: Path, second: Path):

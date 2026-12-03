@@ -19,20 +19,22 @@ filtered workbook.
    rewriting totals that ended at `GRAND TOTAL - 1` to the filtered last record.
 6. Rewrite report references to the new input reference rows and grand-total
    rows.
-7. Remove empty trailing rows below each input sheet's summary/reference block.
+7. Write the processed period label (`FOR THE PERIOD OF ...`) to `A5` on the
+   five report sheets, derived from the selected start and end dates.
+8. Remove empty trailing rows below each input sheet's summary/reference block.
    Row numbers are not shifted, so print areas, defined names, and report
    formulas remain valid.
-8. Replace the 12 NBB external formulas and the CONSO external formula.
-9. Remove `xl/externalLinks` parts and relationships from the package.
-10. Set `fullCalcOnLoad` and save the openpyxl-built file.
-11. Recalculate the output with LibreOffice in a unique profile.
-12. Inject the recalculated cached values into the openpyxl-built file.
-13. Validate structure, records, per-sheet ICD-10 filter consistency, formulas,
-    errors, input totals, report layout, and — when the filter selects every
-    record — full-range report identity.
-14. Set the job to `completed` on pass/warning, or `validation_failed` on a
+9. Replace the 12 NBB external formulas and the CONSO external formula.
+10. Remove `xl/externalLinks` parts and relationships from the package.
+11. Set `fullCalcOnLoad` and save the openpyxl-built file.
+12. Recalculate the output with LibreOffice in a unique profile.
+13. Inject the recalculated cached values into the openpyxl-built file.
+14. Validate structure, records, per-sheet ICD-10 filter consistency, formulas,
+    errors, input totals, report layout, the period label, and — when the filter
+    selects every record — full-range report identity.
+15. Set the job to `completed` on pass/warning, or `validation_failed` on a
     critical failure.
-15. Enable the download only for `completed` jobs whose validation allows it.
+16. Enable the download only for `completed` jobs whose validation allows it.
 
 The download is never enabled before validation finishes. A completed job can
 be processed again with different dates; the previous output is replaced and

@@ -11,6 +11,7 @@ import pytest
 
 from app.core.security import sha256_file
 from app.workbook.icd10 import parse_codes
+from app.workbook.schema import REPORT_PERIOD_CELL, REPORT_SHEETS
 
 XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -102,6 +103,11 @@ def test_process_endpoint_one_day(
         assert workbook["CONSO SUM"]["C80"].value == workbook["NBB SUM"][
             "C91"
         ].value
+        for sheet_name in REPORT_SHEETS:
+            assert (
+                workbook[sheet_name][REPORT_PERIOD_CELL].value
+                == "FOR THE PERIOD OF SEPTEMBER 1, 2026"
+            )
     finally:
         workbook.close()
 
@@ -137,6 +143,18 @@ def test_process_endpoint_one_day(
 
     response = client.get(f"/api/v1/jobs/{job_id}/downloads/included")
     assert response.status_code == 200
+
+    second_download = tmp_path / "included-second.xlsx"
+    second_download.write_bytes(response.content)
+    workbook = openpyxl.load_workbook(second_download, data_only=True)
+    try:
+        for sheet_name in REPORT_SHEETS:
+            assert (
+                workbook[sheet_name][REPORT_PERIOD_CELL].value
+                == "FOR THE PERIOD OF SEPTEMBER 2, 2026"
+            )
+    finally:
+        workbook.close()
 
 
 @pytest.mark.skipif(

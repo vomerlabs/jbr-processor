@@ -109,6 +109,8 @@ Additional checks:
 - `report_print_layout` — report print areas and page setup are preserved.
 - `report_merge_layout` — warning-only merged-cell comparison.
 - `report_dimension_layout` — warning-only column-width and row-height comparison.
+- `report_period_label` — warning-only check that `A5` on every report sheet
+  matches the `FOR THE PERIOD OF ...` label for the processed date range.
 
 ## Input total reconciliation
 

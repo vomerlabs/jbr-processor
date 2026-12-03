@@ -69,6 +69,8 @@ Open the filtered workbook in Excel and confirm:
 
 - All nine worksheets are present in the original order.
 - The five report sheets retain formulas, cached values, and formatting.
+- `A5` on each report sheet reads `FOR THE PERIOD OF <selected range>`, for
+  example `FOR THE PERIOD OF SEPTEMBER 1-30, 2026`.
 - No `#REF!`, `#VALUE!`, `#NAME?`, `#DIV/0!`, or `#N/A` values remain.
 - Print areas, orientation, page breaks, headers/footers, and merged cells are
   unchanged.
